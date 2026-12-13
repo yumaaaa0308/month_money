@@ -8,7 +8,8 @@ const Storage = (() => {
     const names = ["食費", "日用品", "交際費", "医療費", "美容室"];
     return {
       // plannedAccountId: 予定の口座の初期値(前回使った口座) / freeAccountId: 使えるお金を入れる口座。どちらも "" は未設定
-      settings: { payday: 25, defaultIncome: 0, plannedAccountId: "", freeAccountId: "" },
+      // showBreakdown: 振り分けの口座ごとの内訳を開いておくか
+      settings: { payday: 25, defaultIncome: 0, plannedAccountId: "", freeAccountId: "", showBreakdown: false },
       // 口座: { id, name, color }
       accounts: [],
       // 変動費カテゴリ: { id, name, color }
@@ -17,7 +18,8 @@ const Storage = (() => {
       fixedItems: [],
       // 給料日サイクルごとの計画。キーは給料日の属する月 "YYYY-MM"
       //   { income(円)|未設定, budgets: { カテゴリid: 円 }, oneOff: [{ id, name, amount, date(""は未定), accountId }],
-      //     fixedAmounts: { 固定費id: 円 } ← このサイクルだけ標準と違う金額 }
+      //     fixedAmounts: { 固定費id: 円 } ← このサイクルだけ標準と違う金額,
+      //     deposited: { 口座id: 円 } ← 入金済みにしたときの金額 }
       cycles: {},
       // 変動費の支出: { id, date: "YYYY-MM-DD", catId, amount(円), memo, planned: 予定(まだ使っていない) }
       entries: []

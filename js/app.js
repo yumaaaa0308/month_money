@@ -2,16 +2,14 @@
   let data = Storage.load();
   let currentView = "alloc";
   const currentCycleKey = () => Cycle.keyForDate(Fmt.todayIso(), data.settings.payday);
-  // 振り分け・予測タブで最初に開くサイクル: 給料日まで14日以内なら次のサイクル(来月の計画を立てる時期)
   const PLANNING_VIEWS = ["alloc", "plan"];
-  const planCycleKey = () => {
-    const cur = currentCycleKey();
-    const daysToPayday = Cycle.daysBetween(Fmt.todayIso(), Cycle.startIso(Cycle.shift(cur, 1), data.settings.payday));
-    return daysToPayday <= 14 ? Cycle.shift(cur, 1) : cur;
-  };
+  const planCycleKey = () => Cycle.planningKey(Fmt.todayIso(), data.settings.payday);
   let cycleKey = planCycleKey();
   const root = document.getElementById("view-root");
   const tabBar = document.getElementById("tab-bar");
+  const headerInfo = document.getElementById("header-info");
+  let manualStart = false; // はじめの画面で「メモを使わずに入力する」を選んだ
+  let pendingImport = null; // 確認中のメモの取り込み
 
   function persist() {
     return Storage.save(data);
@@ -43,18 +41,39 @@
       btn.classList.toggle("active", btn.dataset.view === currentView);
     });
     switch (currentView) {
-      case "alloc": root.innerHTML = Views.renderAlloc(data, summary()); break;
+      case "alloc": root.innerHTML = Views.renderAlloc(data, summary(), manualStart); break;
       case "home": root.innerHTML = Views.renderHome(data, summary()); break;
       case "plan": root.innerHTML = Views.renderPlan(data, summary()); break;
       case "records": root.innerHTML = Views.renderRecords(data, summary()); break;
       case "settings": root.innerHTML = Views.renderSettings(data); break;
     }
+    updateHeaderInfo();
   }
 
-  function goto(view) {
+  // 振り分けタブの結果だけを描き直す(入力中の欄とフォーカスを保つ)
+  function refreshResult() {
+    const s = summary();
+    document.getElementById("alloc-result").innerHTML = Views.allocResult(data, s);
+    document.getElementById("fixed-total").textContent = Fmt.yen(s.fixedTotal);
+    s.fixed.forEach((o) => { document.getElementById("std_" + o.id).innerHTML = Views.overrideNote(o); });
+    updateHeaderInfo();
+  }
+
+  // スマホで使えるお金のカードが画面の外に出たら、見出しの右に金額を出す
+  function updateHeaderInfo() {
+    const hero = currentView === "alloc" && document.querySelector("#alloc-result .hero");
+    const hidden = !hero || hero.getBoundingClientRect().bottom > headerInfo.parentElement.offsetHeight;
+    headerInfo.hidden = hidden;
+    if (hidden) return;
+    const available = summary().available;
+    headerInfo.innerHTML = `使えるお金 <b class="${available < 0 ? "neg" : ""}">${Fmt.yen(available)}</b>`;
+  }
+  window.addEventListener("scroll", updateHeaderInfo, { passive: true });
+
+  function goto(view, keepCycle) {
     // 振り分けと予測の間の移動では、見ているサイクルを変えない
     const bothPlanning = PLANNING_VIEWS.includes(view) && PLANNING_VIEWS.includes(currentView);
-    if (view !== currentView && !bothPlanning) cycleKey = PLANNING_VIEWS.includes(view) ? planCycleKey() : currentCycleKey();
+    if (view !== currentView && !bothPlanning && !keepCycle) cycleKey = PLANNING_VIEWS.includes(view) ? planCycleKey() : currentCycleKey();
     currentView = view;
     render();
     window.scrollTo(0, 0);
@@ -75,17 +94,45 @@
     return s.isCurrent ? Fmt.todayIso() : s.start;
   }
 
-  // ---- メモの取り込み ----
-  function importMemo(text) {
+  const accountByName = (name) => data.accounts.find((a) => Memo.sameName(a.name, name));
+  // 名前から口座のidを返す。なければ口座を作る
+  function ensureAccount(name) {
+    if (!name) return "";
+    if (!accountByName(name)) {
+      data.accounts.push({ id: Storage.uid(), name, color: PALETTE[data.accounts.length % PALETTE.length] });
+    }
+    return accountByName(name).id;
+  }
+  function addPlans(items) {
+    const c = storedCycle();
+    c.oneOff = (c.oneOff || []).concat(items.map((x) => ({
+      id: Storage.uid(), name: x.name, amount: x.amount, date: x.date,
+      accountId: x.account ? ensureAccount(x.account) : data.settings.plannedAccountId
+    })));
+  }
+
+  // ---- 予定を1行で追加 ----
+  function quickAdd(text) {
     const s = summary();
     const memo = Memo.parse(text, s.start, s.end, data.accounts);
-    if (memo.income == null && !memo.items.length) {
-      showToast("読み取れる行がありませんでした");
+    const x = memo.items[0];
+    if (!x) {
+      showToast("「12/30 忘年会 5000」のように、名前と金額を入れてください");
       return;
     }
+    addPlans([x]);
+    const outside = x.date && (x.date < s.start || x.date > s.end);
+    persistAndToast(outside ? `追加しました(${Fmt.md(x.date)} はこの期間の外です)` : `${x.name} を追加しました`);
+    root.querySelector("#quick-form [name=quick]").focus(); // 続けて入力できるように
+  }
+
+  // ---- メモの取り込み ----
+  // メモを読み取り、登録済みのデータと照らし合わせる(この時点では何も変更しない)
+  function planImport(text) {
+    const s = summary();
+    const memo = Memo.parse(text, s.start, s.end, data.accounts);
     const fixed = memo.items.filter((x) => x.kind === "fixed");
     const planned = memo.items.filter((x) => x.kind === "planned");
-    const accountByName = (name) => data.accounts.find((a) => Memo.sameName(a.name, name));
 
     // 登録済みの固定費との対応づけ。名前・口座・内訳が同じものを優先し、なければ名前だけで(1対1のときのみ)
     const matchOf = (x) => {
@@ -103,55 +150,46 @@
     [...memo.items.map((x) => x.account), memo.plannedAccount].forEach((name) => {
       if (name && !accountByName(name) && !newAccounts.some((n) => Memo.sameName(n, name))) newAccounts.push(name);
     });
-
     const matched = new Set(pairs.filter((p) => p.it).map((p) => p.it.id));
-    const untouched = fixed.length ? data.fixedItems.filter((it) => !matched.has(it.id)) : [];
-    const outside = addPlanned.filter((x) => x.date && (x.date < s.start || x.date > s.end));
-    const list = (arr, f) => arr.map((x) => "・" + f(x)).join("\n");
-    const msg = [
-      `${Fmt.md(s.start)}〜${Fmt.md(s.end)} の分として取り込みます。`,
-      memo.income != null && `給料 ${Fmt.yen(memo.income)}`,
-      fixed.length && `固定費 ${fixed.length}件\n` + list(pairs, (p) => `${p.x.name} ${Fmt.yen(p.x.amount)}${p.it ? "" : "(新しく登録)"}`),
-      addPlanned.length && `予定 ${addPlanned.length}件\n` + list(addPlanned, (x) => `${x.date ? Fmt.md(x.date) + " " : ""}${x.name} ${Fmt.yen(x.amount)}`),
-      planned.length > addPlanned.length && `登録済みと同じ予定 ${planned.length - addPlanned.length}件は追加しません`,
-      newAccounts.length && `新しい口座: ${newAccounts.join("、")}`,
-      outside.length && `⚠ 表示中の期間の外の日付です\n` + list(outside, (x) => `${Fmt.md(x.date)} ${x.name}`),
-      untouched.length && `⚠ メモにない登録済みの固定費はそのまま残り、計算に入ります(不要なら「設定」で削除)\n` + list(untouched, (it) => `${it.name} ${Fmt.yen(it.amount)}`),
-      memo.errors.length && `⚠ 読み取れなかった行(入力欄に残します)\n` + list(memo.errors, (x) => x)
-    ].filter(Boolean).join("\n\n");
-    if (!confirm(msg)) return;
+    const accountNameOf = (o) => (data.accounts.find((a) => a.id === o.accountId) || { name: "" }).name;
+    return {
+      start: s.start, end: s.end, income: memo.income, errors: memo.errors,
+      pairs, addPlanned, dupCount: planned.length - addPlanned.length, newAccounts,
+      plannedAccount: memo.plannedAccount, accountNameOf,
+      defaultPlannedAccount: memo.plannedAccount || accountNameOf({ accountId: data.settings.plannedAccountId }),
+      untouched: fixed.length ? data.fixedItems.filter((it) => !matched.has(it.id)) : []
+    };
+  }
 
-    newAccounts.forEach((name) => {
-      data.accounts.push({ id: Storage.uid(), name, color: PALETTE[data.accounts.length % PALETTE.length] });
-    });
-    const accountId = (name) => (name ? accountByName(name).id : "");
-    if (memo.plannedAccount) {
-      data.settings.plannedAccountId = accountId(memo.plannedAccount);
+  function applyImport(plan, removeIds) {
+    plan.newAccounts.forEach(ensureAccount); // メモに出てきた順に並べる
+    if (plan.plannedAccount) {
+      data.settings.plannedAccountId = ensureAccount(plan.plannedAccount);
       if (!data.settings.freeAccountId) data.settings.freeAccountId = data.settings.plannedAccountId;
     }
-    const c = storedCycle();
-    if (memo.income != null) {
-      c.income = memo.income;
-      if (!data.settings.defaultIncome) data.settings.defaultIncome = memo.income;
+    if (plan.income != null) {
+      storedCycle().income = plan.income;
+      if (!data.settings.defaultIncome) data.settings.defaultIncome = plan.income;
     }
-    pairs.forEach(({ x, it }) => {
+    data.fixedItems = data.fixedItems.filter((it) => !removeIds.includes(it.id));
+    plan.pairs.forEach(({ x, it }) => {
       if (it) {
-        if (x.account) { it.accountId = accountId(x.account); it.sub = x.sub; }
+        if (x.account) { it.accountId = ensureAccount(x.account); it.sub = x.sub; }
         setFixedAmount(it, x.amount);
       } else {
         data.fixedItems.push({
           id: Storage.uid(), name: x.name, amount: x.amount, day: data.settings.payday, kind: "fixed",
-          accountId: accountId(x.account), sub: x.sub
+          accountId: ensureAccount(x.account), sub: x.sub
         });
       }
     });
-    c.oneOff = (c.oneOff || []).concat(addPlanned.map((x) => ({
-      id: Storage.uid(), name: x.name, amount: x.amount, date: x.date,
-      accountId: x.account ? accountId(x.account) : data.settings.plannedAccountId
-    })));
-    persistAndToast("取り込みました");
-    root.querySelector("#memo-form [name=memo]").value = memo.errors.join("\n");
-    if (!memo.errors.length) window.scrollTo(0, 0);
+    addPlans(plan.addPlanned);
+    persistAndToast(plan.errors.length ? "取り込みました。読み取れなかった行は下の入力欄にあります" : "取り込みました");
+    window.scrollTo(0, 0);
+    if (plan.errors.length) {
+      root.querySelector("#memo-box").open = true;
+      root.querySelector("#memo-form [name=memo]").value = plan.errors.join("\n");
+    }
   }
 
   // 固定費の今月の金額。標準と同じなら上書きを持たない
@@ -162,6 +200,19 @@
     else c.fixedAmounts[item.id] = amount;
   }
 
+  // 毎月の標準の金額を、表示中のサイクルから先について変える。過去のサイクルは元の金額のまま残す
+  function changeStandard(item, amount) {
+    if (amount === item.amount) return;
+    Object.keys(data.cycles).filter((k) => k < cycleKey).forEach((k) => {
+      const c = data.cycles[k];
+      c.fixedAmounts = c.fixedAmounts || {};
+      if (c.fixedAmounts[item.id] == null) c.fixedAmounts[item.id] = item.amount;
+    });
+    item.amount = amount;
+    const c = data.cycles[cycleKey];
+    if (c && c.fixedAmounts && c.fixedAmounts[item.id] === amount) delete c.fixedAmounts[item.id];
+  }
+
   function copyMemo() {
     const s = summary();
     const text = Memo.toText(data, s, Calc.allocation(data, s));
@@ -169,6 +220,7 @@
       // コピーが許可されない環境では、入力欄に出して選択しておく
       const area = root.querySelector("#memo-form [name=memo]");
       if (!area) return;
+      root.querySelector("#memo-box").open = true;
       area.value = text;
       area.select();
       showToast("メモを入力欄に出しました。選択してコピーしてください");
@@ -189,14 +241,52 @@
     const id = el.dataset.id;
 
     switch (el.dataset.action) {
-      case "goto": goto(el.dataset.view); break;
+      case "goto": goto(el.dataset.view, true); break; // 画面内のボタンからは、見ている期間のまま移る
       case "close-modal": closeModal(); break;
       case "cycle-prev": cycleKey = Cycle.shift(cycleKey, -1); render(); break;
       case "cycle-next": cycleKey = Cycle.shift(cycleKey, 1); render(); break;
       case "cycle-today":
-        cycleKey = Cycle.keyForDate(Fmt.todayIso(), data.settings.payday);
+        cycleKey = PLANNING_VIEWS.includes(currentView) ? planCycleKey() : currentCycleKey();
         render();
         break;
+
+      case "use-standard":
+        storedCycle().income = summary().cyc.income;
+        persistAndToast("いつもの金額で始めました");
+        break;
+      case "start-manual": manualStart = true; render(); break;
+      case "toggle-breakdown":
+        data.settings.showBreakdown = !data.settings.showBreakdown;
+        persist();
+        refreshResult();
+        break;
+      case "toggle-deposit": {
+        // 入金済みの金額を覚えておき、あとで金額が変わったら差額を出す
+        const row = Calc.allocation(data, summary()).rows.find((r) => r.account.id === id);
+        const c = storedCycle();
+        c.deposited = c.deposited || {};
+        if (row.done) delete c.deposited[id];
+        else c.deposited[id] = row.total;
+        if (!persist()) showToast("保存に失敗しました");
+        refreshResult();
+        break;
+      }
+      case "make-standard": {
+        const item = data.fixedItems.find((x) => x.id === id);
+        changeStandard(item, summary().fixed.find((x) => x.id === id).amount);
+        persist();
+        refreshResult();
+        showToast(`${item.name} を毎月 ${Fmt.yen(item.amount)} にしました`);
+        break;
+      }
+      case "reuse-plan": {
+        const past = Calc.pastPlans(data, cycleKey).find((o) => o.id === id);
+        if (!past) break;
+        const c = storedCycle();
+        c.oneOff = (c.oneOff || []).concat({ ...past, id: Storage.uid(), date: "" });
+        persistAndToast(`${past.name} を追加しました`);
+        break;
+      }
 
       case "fill-ref": {
         const input = document.querySelector(`#plan-form [name="bud_${el.dataset.cat}"]`);
@@ -249,18 +339,19 @@
       case "delete-fixed":
         if (confirm("この固定費を削除しますか？")) {
           data.fixedItems = data.fixedItems.filter((x) => x.id !== id);
+          closeModal();
           persistAndToast("削除しました");
         }
         break;
 
-      case "add-oneoff": openModal(Views.oneOffModal(data, null, currentView === "alloc" ? "" : summary().start)); break;
+      case "add-oneoff": openModal(Views.oneOffModal(data, null)); break;
       case "edit-oneoff": {
         const o = (data.cycles[cycleKey] || {}).oneOff?.find((x) => x.id === id);
         openModal(Views.oneOffModal(data, o));
         break;
       }
       case "delete-oneoff":
-        if (confirm("この予定・単発の支出を削除しますか？")) {
+        if (confirm("この予定を削除しますか？")) {
           const c = data.cycles[cycleKey];
           if (c) c.oneOff = (c.oneOff || []).filter((x) => x.id !== id);
           persistAndToast("削除しました");
@@ -304,6 +395,22 @@
     }
   });
 
+  // ---- 金額入力欄: タップしたら全体を選択し、そのまま打ち直せるようにする ----
+  // フォーカス後のタップ完了で選択が外れるブラウザがあるため、最初のclickでも選び直す
+  let justFocused = null;
+  document.addEventListener("focusin", (e) => {
+    const el = e.target;
+    justFocused = el.classList && el.classList.contains("comma-input-yen") ? el : null;
+    if (justFocused) el.select();
+  });
+  document.addEventListener("click", (e) => {
+    if (e.target === justFocused && justFocused.selectionStart === justFocused.selectionEnd) justFocused.select();
+    justFocused = null;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.closest && e.target.closest("#alloc-form .er-input")) e.target.blur();
+  });
+
   // ---- 金額入力欄の桁区切り(フォーカスが外れたとき) ----
   document.addEventListener("focusout", (e) => {
     if (!e.target.classList || !e.target.classList.contains("comma-input-yen")) return;
@@ -316,18 +423,16 @@
     const amount = Math.round(Fmt.num(e.target.value));
     const item = data.fixedItems.find((x) => x.id === e.target.dataset.fixedId);
     if (item) setFixedAmount(item, amount);
-    else if (e.target.name === "income") storedCycle().income = amount;
+    else if (e.target.id === "alloc-income") storedCycle().income = amount;
     else return;
     if (!persist()) showToast("保存に失敗しました");
-    const s = summary();
-    document.getElementById("alloc-result").innerHTML = Views.allocResult(data, s);
-    if (item) document.getElementById("std_" + item.id).textContent = Views.overrideNote(s.fixed.find((x) => x.id === item.id));
+    refreshResult();
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "free-account") {
       data.settings.freeAccountId = e.target.value;
       persistAndToast("入れる口座を変えました");
-    } else if (e.target.name === "income" && e.target.closest("#alloc-form") && !data.settings.defaultIncome) {
+    } else if (e.target.id === "alloc-income" && !data.settings.defaultIncome) {
       // 初めて入れた給料は、翌月からの標準にもする
       data.settings.defaultIncome = Math.round(Fmt.num(e.target.value));
       persist();
@@ -339,26 +444,18 @@
     const form = e.target.closest && e.target.closest("#plan-form");
     if (!form) return;
     const fixed = Number(form.dataset.fixed) || 0;
-    const income = Fmt.num(form.elements.income.value);
     let budgets = 0;
     form.querySelectorAll("[data-bud]").forEach((i) => { budgets += Fmt.num(i.value); });
-    const available = income - fixed;
-    const unalloc = available - budgets;
+    const unalloc = (Number(form.dataset.available) || 0) - budgets;
     const set = (id, text, isNeg) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.textContent = text;
       if (isNeg !== undefined) el.classList.toggle("neg", isNeg);
     };
-    set("plan-income", Fmt.yen(income));
-    set("plan-available", Fmt.yen(available), available < 0);
     set("plan-budget-total", Fmt.yen(budgets));
     set("plan-unalloc", Fmt.yen(unalloc), unalloc < 0);
-    set("plan-deposit", Fmt.yen(budgets));
-    const outflow = fixed + budgets;
-    set("plan-var-total", "-" + Fmt.yen(budgets));
-    set("plan-outflow", "-" + Fmt.yen(outflow));
-    set("plan-balance", Fmt.yen(income - outflow), income - outflow < 0);
+    set("plan-outflow", Fmt.yen(fixed + budgets));
   });
 
   // ---- バックアップの読み込み ----
@@ -401,14 +498,28 @@
       else arr.push(item);
     };
 
-    if (formId === "alloc-form") {
-      e.preventDefault(); // 入力のたびに保存済み。Enterではキーボードを閉じるだけ
-      if (document.activeElement) document.activeElement.blur();
+    if (formId === "quick-form") {
+      e.preventDefault();
+      const text = String(fd.get("quick") || "").trim();
+      if (text) quickAdd(text);
     }
 
     if (formId === "memo-form") {
       e.preventDefault();
-      importMemo(String(fd.get("memo") || ""));
+      const plan = planImport(String(fd.get("memo") || ""));
+      if (plan.income == null && !plan.pairs.length && !plan.addPlanned.length) {
+        showToast(plan.dupCount ? "すべて登録済みの予定です" : "読み取れる行がありませんでした");
+        return;
+      }
+      pendingImport = plan;
+      openModal(Views.importModal(plan));
+    }
+
+    if (formId === "import-form") {
+      e.preventDefault();
+      closeModal();
+      applyImport(pendingImport, fd.getAll("remove"));
+      pendingImport = null;
     }
 
     if (formId === "account-form") {
@@ -427,7 +538,7 @@
       const budgets = {};
       data.categories.forEach((c) => { budgets[c.id] = Math.round(Fmt.num(fd.get("bud_" + c.id))); });
       const prev = data.cycles[cycleKey] || {};
-      data.cycles[cycleKey] = { ...prev, income: Math.round(Fmt.num(fd.get("income"))), budgets, oneOff: prev.oneOff || [] };
+      data.cycles[cycleKey] = { ...prev, budgets, oneOff: prev.oneOff || [] };
       persistAndToast("予測を保存しました");
     }
 
@@ -472,6 +583,8 @@
         sub: String(fd.get("sub") || "").trim()
       };
       if (!item.name || !item.amount) return;
+      const before = data.fixedItems.find((x) => x.id === item.id);
+      if (before) changeStandard(before, item.amount);
       upsert(data.fixedItems, item);
       closeModal();
       persistAndToast("固定費を保存しました");
