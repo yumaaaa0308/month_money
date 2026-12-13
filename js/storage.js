@@ -1,29 +1,48 @@
 // データ保存(localStorageのみ・サーバー送信なし)
-const PALETTE = ["#34d399", "#5b8def", "#fbbf24", "#f87171", "#a78bfa", "#22d3ee", "#fb923c", "#f472b6"];
-
 const Storage = (() => {
   const KEY = "budgetApp:v1";
 
   function defaultData() {
     const names = ["食費", "日用品", "交際費", "医療費", "美容室"];
     return {
+      version: 2,
       // plannedAccountId: 予定の口座の初期値(前回使った口座) / freeAccountId: 使えるお金を入れる口座。どちらも "" は未設定
-      // showBreakdown: 振り分けの口座ごとの内訳を開いておくか
-      settings: { payday: 25, defaultIncome: 0, plannedAccountId: "", freeAccountId: "", showBreakdown: false },
-      // 口座: { id, name, color }
+      // defaultIncome: どのサイクルにも給料が入っていないときの金額(以前の版の設定)
+      settings: { payday: 25, defaultIncome: 0, plannedAccountId: "", freeAccountId: "" },
+      // 口座: { id, name }
       accounts: [],
-      // 変動費カテゴリ: { id, name, color }
-      categories: names.map((name, i) => ({ id: "c" + (i + 1), name, color: PALETTE[i % PALETTE.length] })),
-      // 固定費・貯蓄投資: { id, name, amount(円), day(1-31), kind: "fixed"|"saving", accountId, sub: 口座の内訳(定期など) }
+      // 予測のカテゴリ: { id, name }
+      categories: names.map((name, i) => ({ id: "c" + (i + 1), name })),
+      // 固定費: { id, name, amount(最初に入れた金額), accountId, sub: 口座の内訳(定期など) }
       fixedItems: [],
-      // 給料日サイクルごとの計画。キーは給料日の属する月 "YYYY-MM"
-      //   { income(円)|未設定, budgets: { カテゴリid: 円 }, oneOff: [{ id, name, amount, date(""は未定), accountId }],
-      //     fixedAmounts: { 固定費id: 円 } ← このサイクルだけ標準と違う金額,
-      //     deposited: { 口座id: 円 } ← 入金済みにしたときの金額 }
+      // 給料日サイクルごとの値。キーは給料日の属する月 "YYYY-MM"
+      //   { income, fixedAmounts: { 固定費id: 円 }, budgets: { カテゴリid: 円 } ← ないものは前のサイクルから引き継ぐ,
+      //     oneOff: [{ id, name, amount, date(""は未定), accountId }], actuals: { カテゴリid: 円 } }
       cycles: {},
-      // 変動費の支出: { id, date: "YYYY-MM-DD", catId, amount(円), memo, planned: 予定(まだ使っていない) }
+      // 以前の版で付けた支出の記録: { id, date, catId, amount, memo, planned }。実績の合計にだけ使う
       entries: []
     };
+  }
+
+  // 以前の版では、給料と固定費はサイクルごとの上書きがなければ標準の金額だった。
+  // 引き継ぎ方式でも同じ金額に見えるように、各サイクルに書き込む
+  function migrate(d) {
+    const keys = Object.keys(d.cycles).filter((k) => /^\d{4}-\d{2}$/.test(k)).sort();
+    if (!keys.length) return;
+    const last = keys[keys.length - 1];
+    for (let k = keys[0]; k <= last; k = Cycle.shift(k, 1)) {
+      const c = d.cycles[k] || (d.cycles[k] = {});
+      if (c.income == null && d.settings.defaultIncome) c.income = d.settings.defaultIncome;
+      const own = c.fixedAmounts || {};
+      c.fixedAmounts = Object.fromEntries(d.fixedItems.map((it) => [it.id, own[it.id] != null ? own[it.id] : it.amount]));
+    }
+    // 最後のサイクルだけの金額は、その次で標準に戻す
+    const end = d.cycles[last];
+    const back = d.fixedItems.filter((it) => end.fixedAmounts[it.id] !== it.amount).map((it) => [it.id, it.amount]);
+    const next = {};
+    if (back.length) next.fixedAmounts = Object.fromEntries(back);
+    if (d.settings.defaultIncome && end.income !== d.settings.defaultIncome) next.income = d.settings.defaultIncome;
+    if (Object.keys(next).length) d.cycles[Cycle.shift(last, 1)] = next;
   }
 
   function load() {
@@ -32,7 +51,8 @@ const Storage = (() => {
       if (!raw) return defaultData();
       const p = JSON.parse(raw);
       const base = defaultData();
-      return {
+      const data = {
+        version: base.version,
         settings: { ...base.settings, ...(p.settings || {}) },
         accounts: Array.isArray(p.accounts) ? p.accounts : [],
         categories: Array.isArray(p.categories) ? p.categories : base.categories,
@@ -40,6 +60,8 @@ const Storage = (() => {
         cycles: p.cycles && typeof p.cycles === "object" ? p.cycles : {},
         entries: Array.isArray(p.entries) ? p.entries : []
       };
+      if (!p.version) migrate(data);
+      return data;
     } catch (e) {
       console.error("Failed to load data, resetting.", e);
       return defaultData();
@@ -65,10 +87,10 @@ const Storage = (() => {
 
 const Fmt = (() => {
   const pad = (n) => String(n).padStart(2, "0");
-  const DOW = ["日", "月", "火", "水", "木", "金", "土"];
 
   function yen(n) {
-    const v = Math.round(n || 0);
+    if (n == null) return "—";
+    const v = Math.round(n);
     return (v < 0 ? "-¥" : "¥") + Math.abs(v).toLocaleString("ja-JP");
   }
   function inputYen(n) {
@@ -91,16 +113,8 @@ const Fmt = (() => {
     const d = parseIso(isoStr);
     return `${d.getMonth() + 1}/${d.getDate()}`;
   }
-  function mdw(isoStr) {
-    const d = parseIso(isoStr);
-    return `${d.getMonth() + 1}/${d.getDate()}(${DOW[d.getDay()]})`;
-  }
-  // 日付が決まっていない予定は date が ""
-  function mdwOrTbd(isoStr) {
-    return isoStr ? mdw(isoStr) : "日付未定";
-  }
   function todayIso() {
     return iso(new Date());
   }
-  return { yen, inputYen, num, iso, parseIso, md, mdw, mdwOrTbd, todayIso };
+  return { yen, inputYen, num, iso, parseIso, md, todayIso };
 })();

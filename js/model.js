@@ -1,4 +1,4 @@
-// 給料日サイクルの日付計算と、収支・予算の集計
+// 給料日サイクルの日付計算と、振り分け・予測の集計
 const Cycle = (() => {
   const pad = (n) => String(n).padStart(2, "0");
   const dim = (y, m) => new Date(y, m, 0).getDate(); // m: 1-12
@@ -32,135 +32,60 @@ const Cycle = (() => {
     if (dateIso < startIso(k, payday)) k = shift(k, -1);
     return k;
   }
-  // 毎月day日の固定費が、このサイクルのどの日付に当たるか
-  // (給料日以降の日はサイクル開始月、給料日より前の日は翌月)
-  function dateForDay(k, day, payday) {
-    const { y, m } = parseKey(k);
-    if (day >= payday) return isoOf(y, m, Math.min(day, dim(y, m)));
-    const n = parseKey(shift(k, 1));
-    return isoOf(n.y, n.m, Math.min(day, dim(n.y, n.m)));
-  }
   function daysBetween(aIso, bIso) {
     return Math.round((Fmt.parseIso(bIso) - Fmt.parseIso(aIso)) / 86400000);
   }
 
-  // 振り分け・予測で最初に開くサイクル: 給料日まで14日以内なら次のサイクル(来月の計画を立てる時期)
+  // 最初に開くサイクル: 給料日まで14日以内なら次のサイクル(来月の計画を立てる時期)
   function planningKey(todayIso, payday) {
     const cur = keyForDate(todayIso, payday);
     const next = shift(cur, 1);
     return daysBetween(todayIso, startIso(next, payday)) <= 14 ? next : cur;
   }
 
-  return { key, parseKey, shift, startIso, endIso, keyForDate, dateForDay, daysBetween, planningKey };
+  return { shift, startIso, endIso, keyForDate, planningKey };
 })();
 
 const Calc = (() => {
   const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
-  // 日付順。日付未定の予定は最後
-  const byDate = (a, b) => (a.date || "9999").localeCompare(b.date || "9999");
 
-  // サイクルの計画。予算は未設定なら直近の過去サイクルの配分を引き継いで表示する
-  function getCycle(data, k) {
-    const stored = data.cycles[k] || {};
-    let budgets = stored.budgets;
-    let inherited = false;
-    if (!budgets) {
-      const prev = Object.keys(data.cycles)
-        .filter((x) => x < k && data.cycles[x].budgets)
-        .sort()
-        .pop();
-      budgets = prev ? data.cycles[prev].budgets : {};
-      inherited = !!prev;
+  // そのサイクルに入れた値。なければ、いちばん近い過去のサイクルの値を引き継ぐ
+  function carried(data, k, pick, fallback) {
+    const keys = Object.keys(data.cycles).filter((x) => x <= k).sort().reverse();
+    for (const x of keys) {
+      const v = pick(data.cycles[x]);
+      if (v != null) return v;
     }
-    return {
-      income: stored.income != null ? stored.income : data.settings.defaultIncome,
-      incomeSet: stored.income != null,
-      budgets,
-      hasPlan: !!stored.budgets,
-      inherited,
-      oneOff: stored.oneOff || [],
-      fixedAmounts: stored.fixedAmounts || {}
-    };
+    return fallback;
   }
 
-  function summary(data, k, todayIso) {
-    const payday = data.settings.payday;
-    const start = Cycle.startIso(k, payday);
-    const end = Cycle.endIso(k, payday);
-    const cyc = getCycle(data, k);
-
+  function summary(data, k) {
+    const { payday, defaultIncome } = data.settings;
+    const income = carried(data, k, (c) => c.income, defaultIncome);
     const fixed = data.fixedItems.map((it) => ({
-      id: it.id, name: it.name, kind: it.kind || "fixed",
-      amount: cyc.fixedAmounts[it.id] != null ? cyc.fixedAmounts[it.id] : it.amount,
-      standard: it.amount, accountId: it.accountId || "", sub: it.sub || "",
-      date: Cycle.dateForDay(k, it.day, payday), src: "master"
+      id: it.id, name: it.name, accountId: it.accountId || "", sub: it.sub || "",
+      amount: carried(data, k, (c) => c.fixedAmounts && c.fixedAmounts[it.id], it.amount)
     }));
-    const oneOff = cyc.oneOff.map((o) => ({
-      id: o.id, name: o.name, amount: o.amount, kind: "oneoff", accountId: o.accountId || "", sub: "",
-      date: o.date || "", src: "oneoff"
-    })).sort(byDate);
-    const outgoings = [...fixed, ...oneOff].sort(byDate);
+    // 予定は引き継がない。日付順で、日付のないものは最後
+    const oneOff = ((data.cycles[k] || {}).oneOff || [])
+      .map((o) => ({ id: o.id, name: o.name, amount: o.amount, date: o.date || "", accountId: o.accountId || "", sub: "" }))
+      .sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
     const fixedTotal = sum(fixed, (x) => x.amount);
     const oneOffTotal = sum(oneOff, (x) => x.amount);
-    const available = cyc.income - fixedTotal - oneOffTotal;
+    // 給料がまだ入っていない月は計算できないので null(画面では「—」)
+    const available = income ? income - fixedTotal - oneOffTotal : null;
 
-    const entries = data.entries.filter((e) => e.date >= start && e.date <= end);
-    const catIds = new Set(data.categories.map((c) => c.id));
-    const rows = data.categories.map((c) => {
-      const mine = entries.filter((e) => e.catId === c.id);
-      const budget = cyc.budgets[c.id] || 0;
-      const spent = sum(mine.filter((e) => !e.planned), (e) => e.amount);
-      const planned = sum(mine.filter((e) => e.planned), (e) => e.amount);
-      return { cat: c, budget, spent, planned, remaining: budget - spent - planned };
-    });
-    // 削除済みカテゴリの支出も合計には含める
-    const orphans = entries.filter((e) => !catIds.has(e.catId));
-    if (orphans.length) {
-      const spent = sum(orphans.filter((e) => !e.planned), (e) => e.amount);
-      const planned = sum(orphans.filter((e) => e.planned), (e) => e.amount);
-      rows.push({
-        cat: { id: "_orphan", name: "削除済みカテゴリ", color: "#93a0c2" },
-        budget: 0, spent, planned, remaining: -spent - planned
-      });
-    }
-
+    const budgets = carried(data, k, (c) => c.budgets, {});
+    const rows = data.categories.map((cat) => ({
+      cat, budget: budgets[cat.id] || 0, actual: actualOf(data, k, cat.id), average: averageOf(data, k, cat.id)
+    }));
     const budgetsTotal = sum(rows, (r) => r.budget);
-    const spentTotal = sum(rows, (r) => r.spent);
-    const plannedTotal = sum(rows, (r) => r.planned);
-    // カテゴリ別の予測を立てていない月は、使えるお金全体を予算として残りを出す。
-    // 振り分けに一度も手を付けていない月は、標準の金額だけで残りを出すと誤解を招くので0のままにする
-    const stored = data.cycles[k] || {};
-    const started = ["income", "oneOff", "fixedAmounts", "deposited"].some((f) => stored[f] != null);
-    const pool = budgetsTotal > 0 ? budgetsTotal : started ? Math.max(0, available) : 0;
-    const remaining = pool - spentTotal - plannedTotal;
-
-    const isCurrent = todayIso >= start && todayIso <= end;
-    let daysLeft = 0;
-    if (todayIso < start) daysLeft = Cycle.daysBetween(start, end) + 1;
-    else if (isCurrent) daysLeft = Cycle.daysBetween(todayIso, end) + 1;
-    const perDay = daysLeft > 0 ? Math.floor(remaining / daysLeft) : 0;
-
-    // 予定の流れ: 固定費・単発の支出・変動費の予定を日付順に並べる
-    const plannedEvents = entries
-      .filter((e) => e.planned)
-      .map((e) => {
-        const cat = data.categories.find((c) => c.id === e.catId);
-        return {
-          id: e.id, name: (cat ? cat.name : "削除済みカテゴリ") + (e.memo ? `(${e.memo})` : ""),
-          amount: e.amount, kind: "planned", date: e.date, src: "entry"
-        };
-      });
-    const timeline = [...outgoings, ...plannedEvents].sort(byDate);
-    let cum = 0;
-    timeline.forEach((ev) => { cum += ev.amount; ev.cumulative = cum; });
 
     return {
-      key: k, start, end, isCurrent, daysLeft, perDay, cyc, pool,
-      days: Cycle.daysBetween(start, end) + 1,
-      fixed, oneOff, outgoings, fixedTotal, oneOffTotal, available,
-      rows, budgetsTotal, spentTotal, plannedTotal, remaining,
-      unallocated: available - budgetsTotal,
-      timeline, entries
+      key: k, start: Cycle.startIso(k, payday), end: Cycle.endIso(k, payday),
+      income, fixed, oneOff, fixedTotal, oneOffTotal, available,
+      budgets, rows, budgetsTotal, unallocated: income ? available - budgetsTotal : null,
+      actualsTotal: sum(rows, (r) => (r.actual ? r.actual.value : 0))
     };
   }
 
@@ -171,113 +96,39 @@ const Calc = (() => {
     const known = new Set(data.accounts.map((a) => a.id));
     const free = Math.max(0, s.available); // 足りない月は入れるお金がない
     const freeId = known.has(data.settings.freeAccountId) ? data.settings.freeAccountId : "";
-    const deposited = (data.cycles[s.key] || {}).deposited || {};
-    const build = (account, mine, freePart) => {
-      const total = sum(mine, (x) => x.amount) + freePart;
-      const paid = account && deposited[account.id] != null ? deposited[account.id] : null;
-      return {
-        account, items: mine.filter((x) => x.amount !== 0), free: freePart, total,
-        paid, done: paid === total && total > 0
-      };
-    };
-    const rows = data.accounts.map((a) =>
-      build(a, items.filter((x) => x.accountId === a.id), a.id === freeId ? free : 0));
-    const loose = build(null, items.filter((x) => !known.has(x.accountId)), 0);
+    const rows = data.accounts.map((account) => {
+      const part = account.id === freeId ? free : 0;
+      return { account, free: part, total: sum(items.filter((x) => x.accountId === account.id), (x) => x.amount) + part };
+    });
     return {
       rows,
-      unassigned: loose.items.length ? loose : null,
-      freeUnplaced: freeId ? 0 : free,
-      shortage: Math.max(0, -s.available)
+      unassigned: sum(items.filter((x) => !known.has(x.accountId)), (x) => x.amount),
+      freeUnplaced: freeId ? 0 : free
     };
   }
 
-  // 過去に入れた予定のうち、このサイクルにまだないもの(新しい順・同じ名前は1つ)
-  function pastPlans(data, k) {
-    const seen = new Set(getCycle(data, k).oneOff.map((o) => o.name));
-    const found = [];
-    Object.keys(data.cycles).filter((x) => x < k).sort().reverse().forEach((x) => {
-      (data.cycles[x].oneOff || []).forEach((o) => {
-        if (seen.has(o.name)) return;
-        seen.add(o.name);
-        found.push(o);
-      });
-    });
-    return found.slice(0, 6);
-  }
-
-  // サイクルのカテゴリ別の実績。手入力(マネーフォワードの数字の転記)を優先し、
-  // なければ日付つきの記録(予定を除く)の合計を使う。どちらもなければnull
-  function actualOf(data, k, catId, requireEnded) {
+  // カテゴリ別の実績。手入力(マネーフォワードの数字の転記)を優先し、
+  // なければ以前の版で付けた支出の記録(予定を除く)の合計を使う。どちらもなければnull
+  function actualOf(data, k, catId) {
     const stored = data.cycles[k] || {};
-    if (stored.actuals && stored.actuals[catId] != null) {
-      return { value: stored.actuals[catId], source: "manual" };
-    }
+    if (stored.actuals && stored.actuals[catId] != null) return { value: stored.actuals[catId], source: "manual" };
     const start = Cycle.startIso(k, data.settings.payday);
     const end = Cycle.endIso(k, data.settings.payday);
-    // 終わっていないサイクルの記録は途中経過なので、目安や精度の計算(requireEnded)では使わない
-    if (requireEnded && end >= Fmt.todayIso()) return null;
     const mine = data.entries.filter((e) => e.catId === catId && !e.planned && e.date >= start && e.date <= end);
-    if (!mine.length) return null;
-    return { value: sum(mine, (e) => e.amount), source: "entries" };
+    return mine.length ? { value: sum(mine, (e) => e.amount), source: "entries" } : null;
   }
 
-  // 過去(kより前)の実績から、予測の目安を出す。前回・直近3回平均・直近6回の最大
-  function reference(data, k, catId) {
+  // 予測の目安: kより前の6サイクルのうち、実績のある直近3回の平均。
+  // 終わっていないサイクルの記録は途中経過なので使わない
+  function averageOf(data, k, catId) {
     const past = [];
-    for (let i = 1; i <= 6; i++) {
-      const a = actualOf(data, Cycle.shift(k, -i), catId, true);
-      if (a) past.push(a.value);
-    }
-    if (!past.length) return null;
-    const recent = past.slice(0, 3);
-    return {
-      count: past.length,
-      last: past[0],
-      avg3: Math.round(sum(recent, (v) => v) / recent.length),
-      max: Math.max(...past)
-    };
-  }
-
-  // 予測と実績の比較(カテゴリごと)。実績のあるカテゴリだけ合計に含める
-  function review(data, k, requireEnded) {
-    const cyc = getCycle(data, k);
-    const rows = data.categories.map((c) => {
-      const a = actualOf(data, k, c.id, requireEnded);
-      const budget = cyc.hasPlan ? cyc.budgets[c.id] || 0 : null;
-      return {
-        cat: c, budget, actual: a ? a.value : null, source: a ? a.source : null,
-        diff: a && budget != null ? a.value - budget : null
-      };
-    });
-    const both = rows.filter((r) => r.diff != null);
-    return {
-      rows,
-      forecastTotal: sum(both, (r) => r.budget),
-      actualTotal: sum(both, (r) => r.actual),
-      hasComparison: both.length > 0
-    };
-  }
-
-  // 直近(kを含む最大6サイクル)の予測の当たり具合。予測と実績が両方あるサイクルのみ
-  function accuracy(data, k) {
-    const cycles = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 1; i <= 6 && past.length < 3; i++) {
       const key = Cycle.shift(k, -i);
-      const r = review(data, key, true);
-      if (!r.hasComparison || r.forecastTotal <= 0) continue;
-      const diff = r.actualTotal - r.forecastTotal;
-      cycles.push({
-        key, start: Cycle.startIso(key, data.settings.payday),
-        forecast: r.forecastTotal, actual: r.actualTotal, diff, pct: diff / r.forecastTotal
-      });
+      const a = actualOf(data, key, catId);
+      if (a && (a.source === "manual" || Cycle.endIso(key, data.settings.payday) < Fmt.todayIso())) past.push(a.value);
     }
-    if (!cycles.length) return { cycles, meanAbsPct: null, meanPct: null };
-    return {
-      cycles,
-      meanAbsPct: sum(cycles, (c) => Math.abs(c.pct)) / cycles.length,
-      meanPct: sum(cycles, (c) => c.pct) / cycles.length
-    };
+    return past.length ? Math.round(sum(past, (v) => v) / past.length) : null;
   }
 
-  return { getCycle, summary, allocation, pastPlans, actualOf, reference, review, accuracy };
+  return { summary, allocation };
 })();

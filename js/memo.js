@@ -1,4 +1,4 @@
-// やりくりメモの読み取りと書き出し
+// やりくりメモの読み取り
 //
 //   給料 25万
 //   固定費
@@ -74,35 +74,5 @@ const Memo = (() => {
     return out;
   }
 
-  const amountText = (n) =>
-    n >= 10000 && n % 1000 === 0 ? `${n / 10000}万` : `${n.toLocaleString("ja-JP")}円`;
-
-  // 画面の内容を、parse で読み戻せる形のメモにする
-  function toText(data, s, alloc) {
-    const accName = (id) => (data.accounts.find((a) => a.id === id) || { name: "" }).name;
-    const paren = (o) => {
-      const t = [accName(o.accountId), o.sub].filter(Boolean).join(" ");
-      return t ? ` (${t})` : "";
-    };
-    const ids = new Set(s.oneOff.map((o) => o.accountId));
-    const common = ids.size === 1 ? accName([...ids][0]) : "";
-    const lines = [
-      `【${Fmt.md(s.start)}〜${Fmt.md(s.end)}】`,
-      `給料 ${amountText(s.cyc.income)}`,
-      "",
-      "固定費",
-      ...s.fixed.map((o) => ` ${o.name}：${amountText(o.amount)}${paren(o)}`),
-      "",
-      `交際費(予定)${common ? " " + common : ""}`,
-      ...s.oneOff.map((o) => ` ${o.date ? Fmt.md(o.date) + " " : ""}${o.name}：${amountText(o.amount)}${common ? "" : paren(o)}`),
-      "",
-      `自由費、食費、交際費として使えるお金：${s.available < 0 ? "-" : ""}${amountText(Math.abs(s.available))}`,
-      "口座の内訳：",
-      ...alloc.rows.map((r) => ` ${r.account.name}：${amountText(r.total)}${r.free ? `（うち使えるお金 ${amountText(r.free)}）` : ""}`)
-    ];
-    if (alloc.unassigned) lines.push(` 口座未設定：${amountText(alloc.unassigned.total)}`);
-    return lines.join("\n");
-  }
-
-  return { parse, toText, sameName };
+  return { parse, sameName };
 })();
