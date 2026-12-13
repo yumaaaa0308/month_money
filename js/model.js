@@ -49,6 +49,8 @@ const Cycle = (() => {
 
 const Calc = (() => {
   const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
+  // 日付順。日付未定の予定は最後
+  const byDate = (a, b) => (a.date || "9999").localeCompare(b.date || "9999");
 
   // サイクルの計画。予算は未設定なら直近の過去サイクルの配分を引き継いで表示する
   function getCycle(data, k) {
@@ -69,7 +71,8 @@ const Calc = (() => {
       budgets,
       hasPlan: !!stored.budgets,
       inherited,
-      oneOff: stored.oneOff || []
+      oneOff: stored.oneOff || [],
+      fixedAmounts: stored.fixedAmounts || {}
     };
   }
 
@@ -80,13 +83,16 @@ const Calc = (() => {
     const cyc = getCycle(data, k);
 
     const fixed = data.fixedItems.map((it) => ({
-      id: it.id, name: it.name, amount: it.amount, kind: it.kind || "fixed",
+      id: it.id, name: it.name, kind: it.kind || "fixed",
+      amount: cyc.fixedAmounts[it.id] != null ? cyc.fixedAmounts[it.id] : it.amount,
+      standard: it.amount, accountId: it.accountId || "", sub: it.sub || "",
       date: Cycle.dateForDay(k, it.day, payday), src: "master"
     }));
     const oneOff = cyc.oneOff.map((o) => ({
-      id: o.id, name: o.name, amount: o.amount, kind: "oneoff", date: o.date, src: "oneoff"
-    }));
-    const outgoings = [...fixed, ...oneOff].sort((a, b) => a.date.localeCompare(b.date));
+      id: o.id, name: o.name, amount: o.amount, kind: "oneoff", accountId: o.accountId || "", sub: "",
+      date: o.date || "", src: "oneoff"
+    })).sort(byDate);
+    const outgoings = [...fixed, ...oneOff].sort(byDate);
     const fixedTotal = sum(fixed, (x) => x.amount);
     const oneOffTotal = sum(oneOff, (x) => x.amount);
     const available = cyc.income - fixedTotal - oneOffTotal;
@@ -132,16 +138,38 @@ const Calc = (() => {
           amount: e.amount, kind: "planned", date: e.date, src: "entry"
         };
       });
-    const timeline = [...outgoings, ...plannedEvents].sort((a, b) => a.date.localeCompare(b.date));
+    const timeline = [...outgoings, ...plannedEvents].sort(byDate);
     let cum = 0;
     timeline.forEach((ev) => { cum += ev.amount; ev.cumulative = cum; });
 
     return {
       key: k, start, end, isCurrent, daysLeft, perDay, cyc,
-      outgoings, fixedTotal, oneOffTotal, available,
+      fixed, oneOff, outgoings, fixedTotal, oneOffTotal, available,
       rows, budgetsTotal, spentTotal, plannedTotal, remaining,
       unallocated: available - budgetsTotal,
       timeline, entries
+    };
+  }
+
+  // 給料をどの口座にいくら入れるか。s は summary() の結果。
+  // 固定費と予定を口座ごとに集計し、使えるお金は freeAccountId の口座に足す
+  function allocation(data, s) {
+    const items = [...s.fixed, ...s.oneOff];
+    const known = new Set(data.accounts.map((a) => a.id));
+    const free = Math.max(0, s.available); // 足りない月は入れるお金がない
+    const freeId = known.has(data.settings.freeAccountId) ? data.settings.freeAccountId : "";
+    const build = (account, mine, freePart) => ({
+      account, items: mine.filter((x) => x.amount !== 0), free: freePart,
+      total: sum(mine, (x) => x.amount) + freePart
+    });
+    const rows = data.accounts.map((a) =>
+      build(a, items.filter((x) => x.accountId === a.id), a.id === freeId ? free : 0));
+    const loose = build(null, items.filter((x) => !known.has(x.accountId)), 0);
+    return {
+      rows,
+      unassigned: loose.items.length ? loose : null,
+      freeUnplaced: freeId ? 0 : free,
+      shortage: Math.max(0, -s.available)
     };
   }
 
@@ -219,5 +247,5 @@ const Calc = (() => {
     };
   }
 
-  return { getCycle, summary, actualOf, reference, review, accuracy };
+  return { getCycle, summary, allocation, actualOf, reference, review, accuracy };
 })();

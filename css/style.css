@@ -182,6 +182,44 @@ html, body {
 
 .empty-state { text-align: center; color: var(--text-dim); padding: 24px 16px; font-size: 14px; }
 
+/* 振り分け */
+.warn-text { color: var(--warn); }
+.acct { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.acct:first-of-type { padding-top: 0; }
+.acct-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.acct-head b { font-size: 22px; font-weight: 800; white-space: nowrap; }
+.acct-item { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0 0 16px; font-size: 13px; color: var(--text-dim); }
+.acct-free { color: var(--accent); font-weight: 600; }
+.edit-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.er-main { flex: 1; min-width: 0; }
+.er-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.er-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.er-input {
+  width: 112px;
+  flex-shrink: 0;
+  text-align: right;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 16px;
+  color: var(--text);
+  font-family: inherit;
+}
+#memo-form textarea {
+  width: 100%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--text);
+  font-family: inherit;
+  resize: vertical;
+}
+.er-input:focus, #memo-form textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+
 /* フォーム */
 .field { margin-bottom: 14px; }
 .field label { display: flex; align-items: center; font-size: 13px; color: var(--text-dim); margin-bottom: 6px; }
@@ -312,6 +350,11 @@ html, body {
   .app-main { max-width: 880px; padding: 28px 32px 48px; }
   /* リスト(固定費・記録など)は2列に並べて、横幅を使い切る */
   .app-main .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* 振り分け: 左に入力、右に結果。入力中も結果が見えるように固定する */
+  .alloc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; align-items: start; }
+  #alloc-form { order: -1; }
+  #alloc-result { position: sticky; top: 28px; }
 
   .card:hover, .list-item:hover { border-color: #3a4870; }
   .btn:hover, .btn-icon:hover { filter: brightness(1.12); }

@@ -1,4 +1,4 @@
-const CACHE_NAME = "budget-app-cache-v1";
+const CACHE_NAME = "budget-app-cache-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -6,6 +6,7 @@ const ASSETS = [
   "./css/style.css",
   "./js/storage.js",
   "./js/model.js",
+  "./js/memo.js",
   "./js/views.js",
   "./js/app.js",
   "./icons/icon-192.png",

@@ -36,6 +36,111 @@ const Views = (() => {
       </div>`;
   }
 
+  // ---------- 振り分け(給料日前のメモ) ----------
+  const accountOf = (data, id) => data.accounts.find((a) => a.id === id);
+  const accountLabel = (data, o) => {
+    const a = accountOf(data, o.accountId);
+    return a ? esc([a.name, o.sub].filter(Boolean).join(" ")) : `<span class="warn-text">口座未設定</span>`;
+  };
+  function accountOptions(data, selectedId, emptyLabel) {
+    return `<option value="">${emptyLabel}</option>` + data.accounts
+      .map((a) => `<option value="${a.id}" ${a.id === selectedId ? "selected" : ""}>${esc(a.name)}</option>`)
+      .join("");
+  }
+
+  // 計算結果の部分。金額の入力中はここだけ描き直す
+  function allocResult(data, s) {
+    const al = Calc.allocation(data, s);
+    const block = (name, r, color) => `
+      <div class="acct">
+        <div class="acct-head"><span class="cat-name"><span class="dot" style="background:${color}"></span>${name}</span><b>${Fmt.yen(r.total)}</b></div>
+        ${r.items.map((o) => `<div class="acct-item"><span>${esc(o.name)}${o.sub ? ` <small>${esc(o.sub)}</small>` : ""}</span><span>${Fmt.yen(o.amount)}</span></div>`).join("")}
+        ${r.free ? `<div class="acct-item acct-free"><span>使えるお金</span><span>${Fmt.yen(r.free)}</span></div>` : ""}
+      </div>`;
+    const rows = al.rows.map((r) => block(esc(r.account.name), r, r.account.color)).join("");
+    const placed = al.rows.reduce((t, r) => t + r.total, 0) + (al.unassigned ? al.unassigned.total : 0) + al.freeUnplaced;
+    return `
+      <div class="card hero">
+        <h2>自由費・食費・交際費に使えるお金</h2>
+        <div class="big-number ${neg(s.available)}">${Fmt.yen(s.available)}</div>
+        <div class="sub-number">給料 ${Fmt.yen(s.cyc.income)} − 固定費 ${Fmt.yen(s.fixedTotal)} − 予定 ${Fmt.yen(s.oneOffTotal)}</div>
+        ${al.shortage ? `<div class="hint neg">支払いが給料より ${Fmt.yen(al.shortage)} 多くなっています</div>` : ""}
+        ${s.plannedTotal ? `<div class="hint">「予測」タブの変動費の予定 ${Fmt.yen(s.plannedTotal)} は、このお金の中から払う計算です</div>` : ""}
+      </div>
+      <div class="card deposit">
+        <h2>口座ごとに入れる金額</h2>
+        ${rows || `<div class="empty-state">口座がまだありません</div>`}
+        ${al.unassigned ? block("口座未設定", al.unassigned, "var(--warn)") : ""}
+        ${al.freeUnplaced ? block("使えるお金(入れる口座が未選択)", { total: al.freeUnplaced, items: [], free: 0 }, "var(--warn)") : ""}
+        <div class="total-row"><span>合計</span><b>${Fmt.yen(placed)}</b></div>
+        ${data.accounts.length ? `
+        <div class="field" style="margin:14px 0 0">
+          <label>使えるお金を入れる口座</label>
+          <select id="free-account">${accountOptions(data, data.settings.freeAccountId, "選択してください")}</select>
+        </div>` : `<button type="button" class="btn btn-secondary btn-block" style="margin-top:10px" data-action="add-account">＋ 口座を追加</button>`}
+      </div>`;
+  }
+
+  // 標準と違う金額のときだけ出す注記
+  const overrideNote = (o) => (o.amount === o.standard ? "" : `・今月だけ(標準 ${Fmt.yen(o.standard)})`);
+
+  function renderAlloc(data, s) {
+    const fixedRows = s.fixed.map((o) => `
+      <div class="edit-row">
+        <div class="er-main">
+          <div class="er-name">${esc(o.name)}</div>
+          <div class="er-sub">${accountLabel(data, o)}<span id="std_${o.id}">${overrideNote(o)}</span></div>
+        </div>
+        <input type="text" inputmode="numeric" class="comma-input-yen er-input" aria-label="${esc(o.name)}の金額" data-fixed-id="${o.id}" value="${Fmt.inputYen(o.amount)}">
+        <button type="button" class="btn-icon" aria-label="${esc(o.name)}を編集" data-action="edit-fixed" data-id="${o.id}">✎</button>
+      </div>`).join("");
+    const plannedRows = s.oneOff.map((o) => `
+      <div class="edit-row">
+        <div class="er-main">
+          <div class="er-name">${esc(o.name)}</div>
+          <div class="er-sub">${Fmt.mdwOrTbd(o.date)}・${accountLabel(data, o)}</div>
+        </div>
+        <div class="li-amount">${Fmt.yen(o.amount)}</div>
+        <button type="button" class="btn-icon" aria-label="${esc(o.name)}を編集" data-action="edit-oneoff" data-id="${o.id}">✎</button>
+        <button type="button" class="btn-icon" aria-label="${esc(o.name)}を削除" data-action="delete-oneoff" data-id="${o.id}">🗑</button>
+      </div>`).join("");
+
+    return `
+      ${cycleNav(data, s)}
+      <div class="alloc-grid">
+        <div id="alloc-result">${allocResult(data, s)}</div>
+        <form id="alloc-form">
+          <div class="card">
+            <h2>給料</h2>
+            <div class="field" style="margin-bottom:0">
+              <input type="text" inputmode="numeric" class="comma-input-yen" name="income" aria-label="給料(手取り)" value="${Fmt.inputYen(s.cyc.income)}">
+            </div>
+          </div>
+          <div class="card">
+            <h2>固定費</h2>
+            ${fixedRows || `<div class="empty-state">まだありません。下の「メモから取り込む」でまとめて登録できます</div>`}
+            <button type="button" class="btn btn-secondary btn-block" style="margin-top:12px" data-action="add-fixed">＋ 固定費を追加</button>
+            <div class="hint">ここで変えた金額はこの月だけに使います(自動で保存)。毎月の標準の金額は ✎ で変えます</div>
+          </div>
+          <div class="card">
+            <h2>交際費などの予定</h2>
+            ${plannedRows || `<div class="empty-state">この月の予定はまだありません</div>`}
+            <button type="button" class="btn btn-secondary btn-block" style="margin-top:12px" data-action="add-oneoff">＋ 予定を追加</button>
+          </div>
+        </form>
+      </div>
+      <form id="memo-form" class="card">
+        <h2>メモから取り込む</h2>
+        <p class="note">いつものメモをそのまま貼り付けられます。「12/30 忘年会 5000」のように予定だけでも大丈夫です。</p>
+        <textarea name="memo" rows="9" aria-label="取り込むメモ" placeholder="給料 25万&#10;固定費&#10; 積立：3万 (A銀行 定期)&#10; カード：5万 (B銀行)&#10;交際費(予定) B銀行&#10; 12/30 忘年会：5000円&#10; 映画：2000円"></textarea>
+        <div class="fab-row" style="margin-top:10px">
+          <button type="submit" class="btn btn-primary" style="flex:1">取り込む</button>
+          <button type="button" class="btn btn-secondary" style="flex:1" data-action="copy-memo">結果をメモでコピー</button>
+        </div>
+      </form>
+    `;
+  }
+
   // ---------- ホーム ----------
   function renderHome(data, s) {
     const hasBudget = s.budgetsTotal > 0;
@@ -155,14 +260,14 @@ const Views = (() => {
   }
 
   // ---------- 計画 ----------
-  const KIND_LABEL = { fixed: "固定費", saving: "貯蓄・投資", oneoff: "単発", planned: "変動費の予定" };
+  const KIND_LABEL = { fixed: "固定費", saving: "貯蓄・投資", oneoff: "予定・単発", planned: "変動費の予定" };
 
   function outgoingRow(o, withActions) {
     return `
       <div class="list-item">
         <div class="li-main">
           <div class="li-title">${esc(o.name)}</div>
-          <div class="li-sub">${Fmt.mdw(o.date)}・${KIND_LABEL[o.kind]}</div>
+          <div class="li-sub">${Fmt.mdwOrTbd(o.date)}・${KIND_LABEL[o.kind]}</div>
         </div>
         <div class="li-amount">-${Fmt.yen(o.amount)}</div>
         ${withActions && o.src === "oneoff" ? `
@@ -192,7 +297,7 @@ const Views = (() => {
     const timeline = s.timeline.length
       ? s.timeline.map((ev) => `
         <div class="tl-item">
-          <div class="tl-date">${Fmt.mdw(ev.date)}</div>
+          <div class="tl-date">${Fmt.mdwOrTbd(ev.date)}</div>
           <div class="tl-body">
             <div class="tl-name">${esc(ev.name)}<span class="tl-kind">${KIND_LABEL[ev.kind]}</span></div>
             <div class="tl-cum">ここまでの支出合計 ${Fmt.yen(ev.cumulative)}</div>
@@ -269,7 +374,7 @@ const Views = (() => {
       <div class="list-item">
         <div class="li-main">
           <div class="li-title">${esc(it.name)}</div>
-          <div class="li-sub">毎月${it.day}日・${KIND_LABEL[it.kind || "fixed"]}</div>
+          <div class="li-sub">毎月${it.day}日・${KIND_LABEL[it.kind || "fixed"]}・${accountLabel(data, it)}</div>
         </div>
         <div class="li-amount">-${Fmt.yen(it.amount)}</div>
         <div class="li-actions">
@@ -283,6 +388,14 @@ const Views = (() => {
         <div class="li-actions">
           <button class="btn-icon" data-action="edit-cat" data-id="${c.id}">✎</button>
           <button class="btn-icon" data-action="delete-cat" data-id="${c.id}">🗑</button>
+        </div>
+      </div>`).join("");
+    const accountRows = data.accounts.map((a) => `
+      <div class="list-item">
+        <div class="li-main"><div class="li-title"><span class="dot" style="background:${a.color}"></span>${esc(a.name)}</div></div>
+        <div class="li-actions">
+          <button class="btn-icon" data-action="edit-account" data-id="${a.id}">✎</button>
+          <button class="btn-icon" data-action="delete-account" data-id="${a.id}">🗑</button>
         </div>
       </div>`).join("");
     const total = data.fixedItems.reduce((s, it) => s + it.amount, 0);
@@ -309,6 +422,12 @@ const Views = (() => {
         ${fixedRows ? `<div class="list">${fixedRows}</div>` : `<div class="empty-state">家賃・カード支払い・NISA積立などを登録しましょう</div>`}
         <div class="total-row"><span>合計</span><b>-${Fmt.yen(total)}</b></div>
         <button class="btn btn-secondary btn-block" style="margin-top:10px" data-action="add-fixed">＋ 固定費を追加</button>
+      </div>
+
+      <div class="card">
+        <h2>口座</h2>
+        ${accountRows ? `<div class="list">${accountRows}</div>` : `<div class="empty-state">給料を振り分ける口座を登録しましょう</div>`}
+        <button class="btn btn-secondary btn-block" style="margin-top:10px" data-action="add-account">＋ 口座を追加</button>
       </div>
 
       <div class="card">
@@ -384,7 +503,7 @@ const Views = (() => {
       <input type="hidden" name="recordId" value="${it.id || ""}">`);
   }
 
-  function fixedModal(it) {
+  function fixedModal(data, it) {
     const f = it || { name: "", amount: 0, day: 1, kind: "fixed" };
     return modal(it ? "固定費を編集" : "固定費を追加", "fixed-form", `
       <div class="field">
@@ -392,8 +511,16 @@ const Views = (() => {
         <input type="text" name="name" value="${esc(f.name)}" placeholder="例: 家賃・カード支払い・NISA積立" required>
       </div>
       <div class="field">
-        <label>金額(円)</label>
+        <label>毎月の標準の金額(円)</label>
         <input type="text" inputmode="numeric" class="comma-input-yen" name="amount" value="${f.amount ? Fmt.inputYen(f.amount) : ""}" placeholder="0" required>
+      </div>
+      <div class="field">
+        <label>口座</label>
+        <select name="accountId">${accountOptions(data, f.accountId, "未設定")}</select>
+      </div>
+      <div class="field">
+        <label>口座の内訳(任意)</label>
+        <input type="text" name="sub" value="${esc(f.sub || "")}" placeholder="例: 定期・普通" maxlength="12">
       </div>
       <div class="field">
         <label>毎月の引き落とし日(1〜31。月末は31)</label>
@@ -409,22 +536,35 @@ const Views = (() => {
       <input type="hidden" name="recordId" value="${f.id || ""}">`);
   }
 
-  function oneOffModal(o, defaultDate) {
-    const f = o || { name: "", amount: 0, date: defaultDate };
-    return modal(o ? "単発の支出を編集" : "単発の支出を追加", "oneoff-form", `
+  function oneOffModal(data, o, defaultDate) {
+    const f = o || { name: "", amount: 0, date: defaultDate, accountId: data.settings.plannedAccountId };
+    return modal(o ? "予定・単発の支出を編集" : "予定・単発の支出を追加", "oneoff-form", `
       <div class="field">
         <label>名前</label>
-        <input type="text" name="name" value="${esc(f.name)}" placeholder="例: 年会費・旅行代" required>
+        <input type="text" name="name" value="${esc(f.name)}" placeholder="例: 忘年会・旅行代" required>
       </div>
       <div class="field">
         <label>金額(円)</label>
         <input type="text" inputmode="numeric" class="comma-input-yen" name="amount" value="${f.amount ? Fmt.inputYen(f.amount) : ""}" placeholder="0" required>
       </div>
       <div class="field">
-        <label>日付</label>
-        <input type="date" name="date" value="${f.date}" required>
+        <label>日付(決まっていなければ空欄)</label>
+        <input type="date" name="date" value="${f.date || ""}">
+      </div>
+      <div class="field">
+        <label>口座</label>
+        <select name="accountId">${accountOptions(data, f.accountId, "未設定")}</select>
       </div>
       <input type="hidden" name="recordId" value="${f.id || ""}">`);
+  }
+
+  function accountModal(a) {
+    return modal(a ? "口座を編集" : "口座を追加", "account-form", `
+      <div class="field">
+        <label>名前</label>
+        <input type="text" name="name" value="${esc(a ? a.name : "")}" placeholder="例: A銀行" maxlength="16" required>
+      </div>
+      <input type="hidden" name="recordId" value="${a ? a.id : ""}">`);
   }
 
   function catModal(c) {
@@ -437,7 +577,7 @@ const Views = (() => {
   }
 
   return {
-    renderHome, renderRecords, renderPlan, renderSettings,
-    entryModal, fixedModal, oneOffModal, catModal
+    renderAlloc, allocResult, overrideNote, renderHome, renderRecords, renderPlan, renderSettings,
+    entryModal, fixedModal, oneOffModal, accountModal, catModal
   };
 })();
