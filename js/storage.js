@@ -11,15 +11,16 @@ const Storage = (() => {
       settings: { payday: 25, defaultIncome: 0, plannedAccountId: "", freeAccountId: "" },
       // 口座: { id, name }
       accounts: [],
-      // 予測のカテゴリ: { id, name }
+      // 以前の版の予測タブのカテゴリ: { id, name }。今は使わない(バックアップの互換のため残す)
       categories: names.map((name, i) => ({ id: "c" + (i + 1), name })),
       // 固定費: { id, name, amount(最初に入れた金額), accountId, sub: 口座の内訳(定期など) }
       fixedItems: [],
       // 給料日サイクルごとの値。キーは給料日の属する月 "YYYY-MM"
-      //   { income, fixedAmounts: { 固定費id: 円 }, budgets: { カテゴリid: 円 } ← ないものは前のサイクルから引き継ぐ,
-      //     oneOff: [{ id, name, amount, date(""は未定), accountId }], actuals: { カテゴリid: 円 } }
+      //   { income, fixedAmounts: { 固定費id: 円 } ← ないものは前のサイクルから引き継ぐ,
+      //     oneOff: [{ id, name, amount, date(""は未定), accountId }] }
+      //   (以前の版の budgets / actuals が残っていることがあるが、今は使わない)
       cycles: {},
-      // 以前の版で付けた支出の記録: { id, date, catId, amount, memo, planned }。実績の合計にだけ使う
+      // 以前の版で付けた支出の記録: { id, date, catId, amount, memo, planned }。今は使わない
       entries: []
     };
   }

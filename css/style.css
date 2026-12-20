@@ -125,17 +125,6 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-dim); }
 }
 input:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 
-/* 予測の表 */
-.frow { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 8px; align-items: center; min-height: 52px; font-size: 15px; font-weight: 600; }
-.frow.with-actual { grid-template-columns: minmax(0, 1fr) 92px 92px; }
-.frow small { display: block; }
-.frow .amount { width: 100%; }
-.frow b { text-align: right; padding-right: 10px; }
-.fhead { min-height: 0; font-size: 13px; font-weight: 400; color: var(--text-dim); text-align: right; }
-.fhead span { padding-right: 10px; }
-.ftotal { margin-top: 8px; border-top: 1px solid var(--border); }
-.frow + .line b { padding-right: 10px; }
-
 /* カレンダー */
 .cal { padding: 14px 8px 10px; }
 .cal-note { padding: 0 8px; margin: 0 0 6px; }

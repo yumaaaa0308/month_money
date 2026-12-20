@@ -53,7 +53,6 @@
     switch (currentView) {
       case "alloc": root.innerHTML = Views.renderAlloc(data, summary()); break;
       case "calendar": root.innerHTML = Views.renderCalendar(data, calMonth); break;
-      case "plan": root.innerHTML = Views.renderPlan(data, summary()); break;
       case "settings": root.innerHTML = Views.renderSettings(data); break;
     }
   }
@@ -109,13 +108,7 @@
   const LIVE = {
     income: (id, amount) => { storedCycle().income = amount; },
     fixed: setFixedAmount,
-    plan: (id, amount) => { findPlan(id).plan.amount = amount; },
-    budget: (id, amount) => { storedCycle().budgets = { ...summary().budgets, [id]: amount }; },
-    actual: (id, amount, blank) => {
-      const c = storedCycle();
-      c.actuals = { ...c.actuals, [id]: amount };
-      if (blank) delete c.actuals[id]; // 空欄は未入力
-    }
+    plan: (id, amount) => { findPlan(id).plan.amount = amount; }
   };
 
   // ---- 日付ごとの予定のシート ----
@@ -159,7 +152,6 @@
       case "open-day": openDay(el.dataset.date); break;
       case "cycle-prev": cycleKey = Cycle.shift(cycleKey, -1); render(); break;
       case "cycle-next": cycleKey = Cycle.shift(cycleKey, 1); render(); break;
-      case "open-cycle": cycleKey = el.dataset.key; goto(currentView); break;
       case "open-alloc": cycleKey = el.dataset.key; goto("alloc"); break;
       case "month-prev": calMonth = Cycle.shift(calMonth, -1); render(); break;
       case "month-next": calMonth = Cycle.shift(calMonth, 1); render(); break;
@@ -194,16 +186,6 @@
       case "delete-account":
         if (confirm("この口座を削除しますか？\n(この口座の固定費・予定は「口座未設定」になります)")) {
           data.accounts = data.accounts.filter((x) => x.id !== id);
-          closeModal(true);
-          commit("削除しました");
-        }
-        break;
-
-      case "add-cat": openModal(Views.catModal(null)); break;
-      case "edit-cat": openModal(Views.catModal(byId(data.categories))); break;
-      case "delete-cat":
-        if (confirm("このカテゴリを削除しますか？\n(予測と実績の表からなくなります)")) {
-          data.categories = data.categories.filter((x) => x.id !== id);
           closeModal(true);
           commit("削除しました");
         }
@@ -314,7 +296,7 @@
   const text = (fd, name) => String(fd.get(name) || "").trim();
   const amountOf = (fd) => Math.round(Fmt.num(fd.get("amount")));
   const accountOf = (fd) => text(fd, "accountId");
-  // 名前だけを編集する一覧(口座・カテゴリ)
+  // 名前だけを編集する一覧(口座)
   function saveNamed(list, fd) {
     const found = list.find((x) => x.id === fd.get("recordId"));
     if (found) found.name = text(fd, "name");
@@ -367,12 +349,6 @@
     "account-form": (fd) => {
       if (!text(fd, "name")) return;
       saveNamed(data.accounts, fd);
-      closeModal(true);
-      commit("保存しました");
-    },
-    "cat-form": (fd) => {
-      if (!text(fd, "name")) return;
-      saveNamed(data.categories, fd);
       closeModal(true);
       commit("保存しました");
     }

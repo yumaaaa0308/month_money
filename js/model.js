@@ -1,4 +1,4 @@
-// 給料日サイクルの日付計算と、振り分け・予測の集計
+// 給料日サイクルの日付計算と、振り分けの集計
 const Cycle = (() => {
   const pad = (n) => String(n).padStart(2, "0");
   const dim = (y, m) => new Date(y, m, 0).getDate(); // m: 1-12
@@ -75,17 +75,9 @@ const Calc = (() => {
     // 給料がまだ入っていない月は計算できないので null(画面では「—」)
     const available = income ? income - fixedTotal - oneOffTotal : null;
 
-    const budgets = carried(data, k, (c) => c.budgets, {});
-    const rows = data.categories.map((cat) => ({
-      cat, budget: budgets[cat.id] || 0, actual: actualOf(data, k, cat.id), average: averageOf(data, k, cat.id)
-    }));
-    const budgetsTotal = sum(rows, (r) => r.budget);
-
     return {
       key: k, start: Cycle.startIso(k, payday), end: Cycle.endIso(k, payday),
-      income, fixed, oneOff, fixedTotal, oneOffTotal, available,
-      budgets, rows, budgetsTotal, unallocated: income ? available - budgetsTotal : null,
-      actualsTotal: sum(rows, (r) => (r.actual ? r.actual.value : 0))
+      income, fixed, oneOff, fixedTotal, oneOffTotal, available
     };
   }
 
@@ -105,29 +97,6 @@ const Calc = (() => {
       unassigned: sum(items.filter((x) => !known.has(x.accountId)), (x) => x.amount),
       freeUnplaced: freeId ? 0 : free
     };
-  }
-
-  // カテゴリ別の実績。手入力(マネーフォワードの数字の転記)を優先し、
-  // なければ以前の版で付けた支出の記録(予定を除く)の合計を使う。どちらもなければnull
-  function actualOf(data, k, catId) {
-    const stored = data.cycles[k] || {};
-    if (stored.actuals && stored.actuals[catId] != null) return { value: stored.actuals[catId], source: "manual" };
-    const start = Cycle.startIso(k, data.settings.payday);
-    const end = Cycle.endIso(k, data.settings.payday);
-    const mine = data.entries.filter((e) => e.catId === catId && !e.planned && e.date >= start && e.date <= end);
-    return mine.length ? { value: sum(mine, (e) => e.amount), source: "entries" } : null;
-  }
-
-  // 予測の目安: kより前の6サイクルのうち、実績のある直近3回の平均。
-  // 終わっていないサイクルの記録は途中経過なので使わない
-  function averageOf(data, k, catId) {
-    const past = [];
-    for (let i = 1; i <= 6 && past.length < 3; i++) {
-      const key = Cycle.shift(k, -i);
-      const a = actualOf(data, key, catId);
-      if (a && (a.source === "manual" || Cycle.endIso(key, data.settings.payday) < Fmt.todayIso())) past.push(a.value);
-    }
-    return past.length ? Math.round(sum(past, (v) => v) / past.length) : null;
   }
 
   // 日付ごとの予定(すべての期間)。カレンダー用。日付なしの予定は含まない
