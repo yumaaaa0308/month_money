@@ -130,5 +130,14 @@ const Calc = (() => {
     return past.length ? Math.round(sum(past, (v) => v) / past.length) : null;
   }
 
-  return { summary, allocation };
+  // 日付ごとの予定(すべての期間)。カレンダー用。日付なしの予定は含まない
+  function plansByDate(data) {
+    const out = {};
+    Object.values(data.cycles).forEach((c) => (c.oneOff || []).forEach((o) => {
+      if (o.date) (out[o.date] = out[o.date] || []).push(o);
+    }));
+    return out;
+  }
+
+  return { summary, allocation, plansByDate };
 })();

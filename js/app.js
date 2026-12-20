@@ -7,7 +7,9 @@
   const tabBar = document.getElementById("tab-bar");
   let manualStart = false; // はじめの画面で「メモを使わずに入力する」を選んだ
   let pendingImport = null; // 確認中のメモの取り込み
-  let dayOpen = null; // 開いている日付のシートの日付("" は日付なし)。閉じているときは null
+  let dayOpen = null; // 開いている日付のシートの日付。閉じているときは null
+  const thisMonth = () => Fmt.todayIso().slice(0, 7);
+  let calMonth = thisMonth(); // カレンダーで表示中の月 "YYYY-MM"(1日〜末日)
 
   function save() {
     const ok = Storage.save(data);
@@ -30,9 +32,20 @@
 
   const summary = () => Calc.summary(data, cycleKey);
 
-  // 表示中のサイクルの保存先(なければ作る)
-  function storedCycle() {
-    return data.cycles[cycleKey] || (data.cycles[cycleKey] = {});
+  // サイクルの保存先(なければ作る)。省略すると表示中のサイクル
+  function storedCycle(k = cycleKey) {
+    return data.cycles[k] || (data.cycles[k] = {});
+  }
+  // 予定は、日付があればその日が入る給料日の期間に入れる。日付なしは表示中の期間
+  const cycleOfDate = (date) => (date ? Cycle.keyForDate(date, data.settings.payday) : cycleKey);
+  const periodText = (k) => `${Fmt.md(Cycle.startIso(k, data.settings.payday))}〜${Fmt.md(Cycle.endIso(k, data.settings.payday))}`;
+  // 予定をidで探す(どの期間に入っていても)
+  function findPlan(id) {
+    for (const key of Object.keys(data.cycles)) {
+      const plan = (data.cycles[key].oneOff || []).find((o) => o.id === id);
+      if (plan) return { key, plan };
+    }
+    return null;
   }
 
   function render() {
@@ -41,7 +54,7 @@
     });
     switch (currentView) {
       case "alloc": root.innerHTML = Views.renderAlloc(data, summary(), manualStart); break;
-      case "calendar": root.innerHTML = Views.renderCalendar(data, summary()); break;
+      case "calendar": root.innerHTML = Views.renderCalendar(data, calMonth); break;
       case "plan": root.innerHTML = Views.renderPlan(data, summary()); break;
       case "settings": root.innerHTML = Views.renderSettings(data); break;
     }
@@ -86,19 +99,27 @@
     const c = storedCycle();
     c.fixedAmounts = { ...c.fixedAmounts, [id]: amount };
   }
+  // x: { name, amount, date, accountId } か、口座を名前で持つ { ..., account }
   function addPlans(items) {
-    const c = storedCycle();
-    c.oneOff = (c.oneOff || []).concat(items.map((x) => ({
-      id: Storage.uid(), name: x.name, amount: x.amount, date: x.date,
-      accountId: x.account ? ensureAccount(x.account) : data.settings.plannedAccountId || data.settings.freeAccountId
-    })));
+    items.forEach((x) => {
+      const c = storedCycle(cycleOfDate(x.date));
+      c.oneOff = (c.oneOff || []).concat({
+        id: Storage.uid(), name: x.name, amount: x.amount, date: x.date,
+        accountId: x.accountId !== undefined ? x.accountId
+          : x.account ? ensureAccount(x.account) : data.settings.plannedAccountId || data.settings.freeAccountId
+      });
+    });
+  }
+  function removePlan(id) {
+    const { key } = findPlan(id);
+    data.cycles[key].oneOff = data.cycles[key].oneOff.filter((o) => o.id !== id);
   }
 
   // 入力するとその場で保存する金額欄(data-live)の保存先
   const LIVE = {
     income: (id, amount) => { storedCycle().income = amount; },
     fixed: setFixedAmount,
-    plan: (id, amount) => { storedCycle().oneOff.find((o) => o.id === id).amount = amount; },
+    plan: (id, amount) => { findPlan(id).plan.amount = amount; },
     budget: (id, amount) => { storedCycle().budgets = { ...summary().budgets, [id]: amount }; },
     actual: (id, amount, blank) => {
       const c = storedCycle();
@@ -112,9 +133,8 @@
   function openDay(date, focus) {
     dayOpen = date;
     closeModal(true);
-    const s = summary();
-    openModal(Views.dayModal(data, s, date));
-    if (focus || !s.oneOff.some((o) => o.date === date)) document.querySelector("#day-form [name=name]").focus();
+    openModal(Views.dayModal(data, date));
+    if (focus || !Calc.plansByDate(data)[date]) document.querySelector("#day-form [name=name]").focus();
   }
   // 予定を編集・削除したあと、日付のシートから来ていればそこに戻る
   function backToDay() {
@@ -143,9 +163,15 @@
       const it = matchOf(x);
       return { it, x: it && !x.account ? { ...x, account: nameOf(it.accountId), sub: it.sub || "" } : x };
     });
-    const isDup = (x) => s.oneOff.some((o) => Memo.sameName(o.name, x.name) && o.amount === x.amount && o.date === x.date);
-    const addPlanned = planned.filter((x) => !isDup(x)).map((x) => (x.account ? x
-      : { ...x, account: memo.plannedAccount || nameOf(data.settings.plannedAccountId || data.settings.freeAccountId) }));
+    // 同じ予定が、入る先の期間にすでにあれば追加しない
+    const isDup = (x) => ((data.cycles[cycleOfDate(x.date)] || {}).oneOff || [])
+      .some((o) => Memo.sameName(o.name, x.name) && o.amount === x.amount && (o.date || "") === x.date);
+    const addPlanned = planned.filter((x) => !isDup(x)).map((x) => ({
+      ...x,
+      account: x.account || memo.plannedAccount || nameOf(data.settings.plannedAccountId || data.settings.freeAccountId),
+      // この期間の外の日付は、その日が入る期間で計算する
+      period: x.date && cycleOfDate(x.date) !== cycleKey ? periodText(cycleOfDate(x.date)) : ""
+    }));
 
     const matched = new Set(pairs.filter((p) => p.it).map((p) => p.it.id));
     return {
@@ -182,8 +208,11 @@
   tabBar.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
-    // 開いているタブをもう一度押したら、最初に開く期間に戻る
-    if (btn.dataset.view === currentView) cycleKey = planCycleKey();
+    // 開いているタブをもう一度押したら、最初に開く期間(カレンダーは今月)に戻る
+    if (btn.dataset.view === currentView) {
+      cycleKey = planCycleKey();
+      calMonth = thisMonth();
+    }
     goto(btn.dataset.view);
   });
 
@@ -204,6 +233,9 @@
       case "cycle-prev": cycleKey = Cycle.shift(cycleKey, -1); render(); break;
       case "cycle-next": cycleKey = Cycle.shift(cycleKey, 1); render(); break;
       case "open-cycle": cycleKey = el.dataset.key; goto(currentView); break;
+      case "open-alloc": cycleKey = el.dataset.key; goto("alloc"); break;
+      case "month-prev": calMonth = Cycle.shift(calMonth, -1); render(); break;
+      case "month-next": calMonth = Cycle.shift(calMonth, 1); render(); break;
       case "start-manual": manualStart = true; render(); break;
       case "open-memo": openModal(Views.memoModal()); break;
 
@@ -217,11 +249,15 @@
         }
         break;
 
-      case "edit-plan": openModal(Views.planModal(data, byId(summary().oneOff))); break;
+      case "add-plan": openModal(Views.planModal(data, null)); break;
+      case "edit-plan": {
+        const { plan } = findPlan(id);
+        openModal(Views.planModal(data, { ...plan, date: plan.date || "" }));
+        break;
+      }
       case "delete-plan":
         if (confirm("この予定を削除しますか？")) {
-          const c = storedCycle();
-          c.oneOff = c.oneOff.filter((x) => x.id !== id);
+          removePlan(id);
           closeModal(true);
           commit("削除しました");
           backToDay();
@@ -371,7 +407,7 @@
   const FORMS = {
     "day-form": (fd) => {
       if (!text(fd, "name")) return;
-      addPlans([{ name: text(fd, "name"), amount: amountOf(fd), date: text(fd, "date"), account: "" }]);
+      addPlans([{ name: text(fd, "name"), amount: amountOf(fd), date: text(fd, "date") }]);
       commit(`${text(fd, "name")} を追加しました`);
       openDay(text(fd, "date"), true); // 続けて入力できるように
     },
@@ -406,11 +442,24 @@
     },
     "plan-form": (fd) => {
       if (!text(fd, "name")) return;
-      const o = storedCycle().oneOff.find((x) => x.id === fd.get("recordId"));
-      Object.assign(o, { name: text(fd, "name"), amount: amountOf(fd), date: text(fd, "date"), accountId: accountOf(fd) });
-      if (o.accountId) data.settings.plannedAccountId = o.accountId;
+      const values = { name: text(fd, "name"), amount: amountOf(fd), date: text(fd, "date"), accountId: accountOf(fd) };
+      const found = findPlan(fd.get("recordId"));
+      let key = found ? found.key : cycleOfDate(values.date);
+      if (!found) {
+        addPlans([values]);
+      } else {
+        Object.assign(found.plan, values);
+        // 日付を変えて別の期間に入ったら、そちらに移す
+        if (values.date && cycleOfDate(values.date) !== found.key) {
+          removePlan(found.plan.id);
+          key = cycleOfDate(values.date);
+          storedCycle(key).oneOff = (storedCycle(key).oneOff || []).concat(found.plan);
+        }
+      }
+      if (values.accountId) data.settings.plannedAccountId = values.accountId;
       closeModal(true);
-      commit("保存しました");
+      // 振り分けで見ている期間の外に入ったときは、どこに入ったかを知らせる
+      commit(currentView === "alloc" && key !== cycleKey ? `${periodText(key)} の期間に入れました` : "保存しました");
       backToDay();
     },
     "account-form": (fd) => {

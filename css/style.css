@@ -139,19 +139,24 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); bo
 
 /* カレンダー */
 .cal { padding: 14px 8px 10px; }
-.cal-sum { display: flex; align-items: baseline; justify-content: space-between; padding: 0 8px 6px; }
-.cal-note { padding: 0 8px; margin: 4px 0 6px; }
+.cal-note { padding: 0 8px; margin: 0 0 6px; }
+.month-title { color: var(--text); font-size: 17px; font-weight: 700; }
+.periods-cap { margin-top: 2px; font-size: 12px; color: var(--text-dim); }
+.periods { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.period { display: flex; flex-direction: column; align-items: flex-start; padding: 2px 0 0; background: none; border: none; text-align: left; cursor: pointer; }
+.period b { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.sheet-note { margin: -8px 0 4px; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .dow { text-align: center; font-size: 12px; color: var(--text-dim); padding: 8px 0 4px; }
 .day {
   min-width: 0;
-  min-height: 56px;
+  min-height: 60px;
   margin: 1px;
   padding: 6px 0 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   background: none;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -160,6 +165,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); bo
 }
 .day.has { background: rgba(20, 184, 166, 0.14); }
 .day.today { border-color: var(--accent); }
+.day i { font-style: normal; font-size: 10px; font-weight: 700; line-height: 1; color: var(--warn); }
 .day b { font-size: 10.5px; font-weight: 700; color: var(--accent); letter-spacing: -0.03em; }
 .dow0, .day.dow0 span { color: #fca5a5; }
 .dow6, .day.dow6 span { color: #93c5fd; }

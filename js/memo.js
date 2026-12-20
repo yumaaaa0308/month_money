@@ -11,13 +11,15 @@ const Memo = (() => {
   const sameName = (a, b) => norm(a).toLowerCase() === norm(b).toLowerCase();
   const pad = (n) => String(n).padStart(2, "0");
 
-  // 月日に年を補う。サイクル内に入る年を優先する
+  // 月日に年を補う。サイクル内に入る年、なければいちばん近い年
   function resolveDate(m, d, start, end) {
-    const years = [...new Set([start.slice(0, 4), end.slice(0, 4)])].map(Number);
-    const valid = years
+    const y0 = Number(start.slice(0, 4)), y1 = Number(end.slice(0, 4));
+    const away = (x) => (x < start ? Date.parse(start) - Date.parse(x) : x > end ? Date.parse(x) - Date.parse(end) : 0);
+    const valid = [...new Set([y0 - 1, y0, y1, y1 + 1])]
       .filter((y) => m >= 1 && m <= 12 && d >= 1 && d <= new Date(y, m, 0).getDate())
-      .map((y) => `${y}-${pad(m)}-${pad(d)}`);
-    return valid.find((x) => x >= start && x <= end) || valid[0] || null;
+      .map((y) => `${y}-${pad(m)}-${pad(d)}`)
+      .sort((a, b) => away(a) - away(b));
+    return valid[0] || null;
   }
 
   // "A銀行 定期" → 口座 "A銀行"・内訳 "定期"。登録済みの口座名と一致すれば全体を口座名とする

@@ -83,46 +83,63 @@ const Views = (() => {
           <button type="button" class="link-btn" data-action="add-fixed">＋ 固定費を追加</button>
           <div class="group"><h2>予定</h2>${out(s, "oneOffTotal")}</div>
           ${s.oneOff.map((o) => row("plan", o, planSub(data, o))).join("")}
-          <button type="button" class="link-btn" data-action="goto" data-view="calendar">＋ カレンダーで予定を追加</button>
+          <button type="button" class="link-btn" data-action="add-plan">＋ 予定を追加</button>
         </div>
       </div>`;
   }
 
   // ---------- カレンダー ----------
-  // 給料日から次の給料日の前日までを、日曜始まりの表に並べる。日付を押すとその日の予定(dayModal)
-  function renderCalendar(data, s) {
+  // month("YYYY-MM")の1日〜末日を日曜始まりの表に並べる。日付を押すとその日の予定(dayModal)。
+  // 計算は給料日で区切るので、上にはこの月にかかる期間(ふつうは2つ)の使えるお金を出す
+  function renderCalendar(data, month) {
+    const { payday } = data.settings;
     const today = Fmt.todayIso();
-    const inPeriod = (o) => o.date && o.date >= s.start && o.date <= s.end;
-    const totals = {};
-    s.oneOff.filter(inPeriod).forEach((o) => { totals[o.date] = (totals[o.date] || 0) + o.amount; });
-    const loose = s.oneOff.filter((o) => !inPeriod(o)); // 日付なしと、期間の外の日付
+    const [y, m] = month.split("-").map(Number);
+    const days = new Date(y, m, 0).getDate();
+    const lead = new Date(y, m - 1, 1).getDay();
+    const paydayIso = Cycle.startIso(month, payday);
+    const byDate = Calc.plansByDate(data);
 
-    const first = Fmt.parseIso(s.start);
-    const cells = Array.from({ length: first.getDay() }, () => "<span></span>");
-    for (const d = new Date(first); Fmt.iso(d) <= s.end; d.setDate(d.getDate() + 1)) {
-      const iso = Fmt.iso(d);
-      const total = totals[iso];
+    const cells = Array.from({ length: lead }, () => "<span></span>");
+    for (let day = 1; day <= days; day++) {
+      const iso = `${month}-${String(day).padStart(2, "0")}`;
+      const list = byDate[iso];
+      const total = list ? list.reduce((t, o) => t + o.amount, 0) : null;
+      const isPayday = iso === paydayIso;
       cells.push(`
-        <button type="button" class="day dow${d.getDay()}${iso === today ? " today" : ""}${total != null ? " has" : ""}"
-          data-action="open-day" data-date="${iso}" aria-label="${Fmt.mdw(iso)}${total != null ? " " + Fmt.yen(total) : ""}">
-          <span>${iso === s.start || d.getDate() === 1 ? Fmt.md(iso) : d.getDate()}</span>${total != null ? `<b>${Fmt.inputYen(total)}</b>` : ""}
+        <button type="button" class="day dow${(lead + day - 1) % 7}${iso === today ? " today" : ""}${list ? " has" : ""}"
+          data-action="open-day" data-date="${iso}"
+          aria-label="${Fmt.mdw(iso)}${isPayday ? " 給料日" : ""}${list ? " " + Fmt.yen(total) : ""}">
+          <span>${day}</span>${isPayday ? "<i>給料日</i>" : ""}${list ? `<b>${Fmt.inputYen(total)}</b>` : ""}
         </button>`);
     }
 
+    const keys = [...new Set([`${month}-01`, `${month}-${days}`].map((d) => Cycle.keyForDate(d, payday)))];
+    const periods = keys.map((k) => {
+      const s = Calc.summary(data, k);
+      return `
+        <button type="button" class="period" data-action="open-alloc" data-key="${k}">
+          <small>${Fmt.md(s.start)}〜${Fmt.md(s.end)} ›</small>
+          <b class="${s.available < 0 ? "neg" : ""}">${Fmt.yen(s.available)}</b>
+        </button>`;
+    }).join("");
+
     return `
-      ${top(s)}
+      <div class="top">
+        <div class="month-nav">
+          <button type="button" class="btn-icon" aria-label="前の月" data-action="month-prev">‹</button>
+          <span class="month-title">${y}年${m}月</span>
+          <button type="button" class="btn-icon" aria-label="次の月" data-action="month-next">›</button>
+        </div>
+        <div class="periods-cap">使えるお金(${payday}日の給料日で区切った期間)</div>
+        <div class="periods">${periods}</div>
+      </div>
       <div class="card cal">
-        <div class="cal-sum"><h2>予定</h2>${out(s, "oneOffTotal")}</div>
-        ${s.oneOff.length ? "" : `<p class="note cal-note">日付を押すと、その日の予定を入れられます</p>`}
+        ${Object.keys(byDate).length ? "" : `<p class="note cal-note">日付を押すと、その日の予定を入れられます</p>`}
         <div class="cal-grid">
           ${Fmt.DOW.map((w, i) => `<span class="dow dow${i}">${w}</span>`).join("")}
           ${cells.join("")}
         </div>
-      </div>
-      <div class="card">
-        <h2>日付なし${loose.some((o) => o.date) ? "・期間の外" : ""}</h2>
-        ${loose.map((o) => row("plan", o, planSub(data, o))).join("")}
-        <button type="button" class="link-btn" data-action="open-day" data-date="">＋ 日付なしで追加</button>
       </div>`;
   }
 
@@ -225,10 +242,12 @@ const Views = (() => {
     field("口座の内訳(任意)", `<input type="text" name="sub" value="${esc(it ? it.sub : "")}" placeholder="例: 定期" maxlength="12">`),
     "保存", it && { action: "delete-fixed", id: it.id });
 
-  const planModal = (data, o) => modal("予定", "plan-form",
+  // o: 予定(date は "" で日付なし)。新規は null
+  const planModal = (data, o) => modal(o ? "予定" : "予定を追加", "plan-form",
     nameField(o, "例: 忘年会", 30) + amountField(o) +
-    field("日付(任意)", `<input type="date" name="date" value="${o.date}">`) + accountField(data, o.accountId),
-    "保存", { action: "delete-plan", id: o.id });
+    field("日付(任意)", `<input type="date" name="date" value="${o ? o.date : ""}">`) +
+    accountField(data, o ? o.accountId : data.settings.plannedAccountId || data.settings.freeAccountId),
+    "保存", o && { action: "delete-plan", id: o.id });
 
   const accountModal = (a) => modal(a ? "口座" : "口座を追加", "account-form",
     nameField(a, "例: A銀行", 16), "保存", a && { action: "delete-account", id: a.id });
@@ -236,10 +255,13 @@ const Views = (() => {
   const catModal = (c) => modal(c ? "カテゴリ" : "カテゴリを追加", "cat-form",
     nameField(c, "例: 交通費", 12), "保存", c && { action: "delete-cat", id: c.id });
 
-  // その日の予定と追加の欄。date が "" なら日付なしの予定
-  function dayModal(data, s, date) {
-    const list = s.oneOff.filter((o) => o.date === date);
-    return modal(date ? `${Fmt.mdw(date)}の予定` : "日付なしの予定", "day-form", `
+  // その日の予定(どの期間に入っているものも)と、追加の欄
+  function dayModal(data, date) {
+    const { payday } = data.settings;
+    const list = Calc.plansByDate(data)[date] || [];
+    const k = Cycle.keyForDate(date, payday);
+    return modal(`${Fmt.mdw(date)}の予定`, "day-form", `
+      <p class="note sheet-note">${Fmt.md(Cycle.startIso(k, payday))}〜${Fmt.md(Cycle.endIso(k, payday))} の期間で計算します</p>
       ${list.map((o) => `
       <button type="button" class="day-item" data-action="edit-plan" data-id="${o.id}">
         <span>${esc(o.name)}<small>${accountLabel(data, o)} ›</small></span><b>${Fmt.yen(o.amount)}</b>
@@ -256,14 +278,13 @@ const Views = (() => {
   // メモの取り込み内容の確認。plan は app.js の planImport() の結果
   function importModal(plan) {
     const item = (x, name) => line(`${name} <small>${esc([x.account, x.sub].filter(Boolean).join(" ")) || "口座未設定"}</small>`, x.amount);
-    const outside = (x) => x.date && (x.date < plan.start || x.date > plan.end);
     const section = (title, body) => (body ? `<div class="group"><h2>${title}</h2></div>${body}` : "");
     return modal(`${Fmt.md(plan.start)} 〜 ${Fmt.md(plan.end)} に取り込みます`, "import-form", `
       ${plan.errors.length ? `<div class="notice">読み取れない行は取り込みません<br>${plan.errors.map(esc).join("<br>")}</div>` : ""}
       ${plan.income != null ? line("給料", plan.income) : ""}
       ${section("固定費", plan.pairs.map(({ x }) => item(x, esc(x.name))).join(""))}
       ${section("予定", plan.addPlanned.map((x) =>
-        item(x, `${x.date ? Fmt.md(x.date) + " " : ""}${esc(x.name)}${outside(x) ? ` <small class="warn-text">期間の外</small>` : ""}`)).join(""))}
+        item(x, `${x.date ? Fmt.md(x.date) + " " : ""}${esc(x.name)}${x.period ? ` <small class="warn-text">${x.period} の期間</small>` : ""}`)).join(""))}
       ${plan.dupCount ? `<p class="note">登録済みの予定 ${plan.dupCount}件は追加しません</p>` : ""}
       ${plan.untouched.length ? `
       <div class="notice">メモにない固定費があります。チェックすると削除します
