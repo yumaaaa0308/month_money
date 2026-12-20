@@ -212,13 +212,22 @@ const Views = (() => {
     `<input type="hidden" name="recordId" value="${x ? x.id : ""}">`;
   const amountField = (x) =>
     field("金額", `<input type="text" inputmode="numeric" class="comma-input-yen" name="amount" value="${x ? Fmt.inputYen(x.amount) : ""}" placeholder="0" required>`);
-  // 口座は一覧から選ぶか、その場で新しく作る
+  // 主な銀行。まだ登録していないものを口座の選択肢に出し、選ぶと登録する
+  const BANKS = ["三菱UFJ銀行", "三井住友銀行", "みずほ銀行", "りそな銀行", "ゆうちょ銀行", "楽天銀行",
+    "住信SBIネット銀行", "PayPay銀行", "ソニー銀行", "auじぶん銀行", "イオン銀行", "SBI新生銀行"];
+  const unregistered = (data) => BANKS.filter((b) => !data.accounts.some((a) => Fmt.sameName(a.name, b)));
+
+  // 口座は、登録した口座か主な銀行から選ぶ。ほかの名前は「その他」で入力する
   const accountField = (data, selectedId) => field("口座", `
-    ${data.accounts.length ? `
     <select name="accountId">
-      <option value="">未設定</option>${accountOptions(data, selectedId)}<option value="_new">＋ 新しい口座</option>
-    </select>` : ""}
-    <input type="text" name="newAccount" placeholder="新しい口座の名前" maxlength="16" ${data.accounts.length ? "hidden" : ""}>`);
+      <option value="">未設定</option>
+      ${data.accounts.length ? `<optgroup label="登録した口座">${accountOptions(data, selectedId)}</optgroup>` : ""}
+      <optgroup label="${data.accounts.length ? "ほかの銀行" : "銀行"}">
+        ${unregistered(data).map((b) => `<option value="name:${esc(b)}">${esc(b)}</option>`).join("")}
+        <option value="_new">その他(名前を入力)</option>
+      </optgroup>
+    </select>
+    <input type="text" name="newAccount" placeholder="口座の名前" maxlength="16" hidden>`);
 
   // it / o は summary() の fixed / oneOff の要素(表示中の月の金額が入っている)。新規は null
   const fixedModal = (data, it) => modal(it ? "固定費" : "固定費を追加", "fixed-form",
@@ -233,8 +242,11 @@ const Views = (() => {
     accountField(data, o ? o.accountId : data.settings.plannedAccountId || data.settings.freeAccountId),
     "保存", o && { action: "delete-plan", id: o.id });
 
-  const accountModal = (a) => modal(a ? "口座" : "口座を追加", "account-form",
-    nameField(a, "例: A銀行", 16), "保存", a && { action: "delete-account", id: a.id });
+  // 名前の欄では、主な銀行が候補に出る
+  const accountModal = (data, a) => modal(a ? "口座" : "口座を追加", "account-form",
+    nameField(a, "例: 三井住友銀行", 16).replace('name="name"', 'name="name" list="bank-list" autocomplete="off"') +
+    `<datalist id="bank-list">${unregistered(data).map((b) => `<option value="${esc(b)}">`).join("")}</datalist>`,
+    "保存", a && { action: "delete-account", id: a.id });
 
   const catModal = (c) => modal(c ? "カテゴリ" : "カテゴリを追加", "cat-form",
     nameField(c, "例: 交通費", 12), "保存", c && { action: "delete-cat", id: c.id });

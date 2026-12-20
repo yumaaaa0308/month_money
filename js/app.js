@@ -86,9 +86,7 @@
   }
 
   // ---- データの変更 ----
-  // 全角・半角や大文字・小文字の違いは同じ名前とみなす
-  const norm = (s) => String(s).normalize("NFKC").trim().toLowerCase();
-  const accountByName = (name) => data.accounts.find((a) => norm(a.name) === norm(name));
+  const accountByName = (name) => data.accounts.find((a) => Fmt.sameName(a.name, name));
   // 名前から口座のidを返す。なければ口座を作る
   function ensureAccount(name) {
     if (!name) return "";
@@ -198,8 +196,8 @@
         }
         break;
 
-      case "add-account": openModal(Views.accountModal(null)); break;
-      case "edit-account": openModal(Views.accountModal(byId(data.accounts))); break;
+      case "add-account": openModal(Views.accountModal(data, null)); break;
+      case "edit-account": openModal(Views.accountModal(data, byId(data.accounts))); break;
       case "delete-account":
         if (confirm("この口座を削除しますか？\n(この口座の固定費・予定は「口座未設定」になります)")) {
           data.accounts = data.accounts.filter((x) => x.id !== id);
@@ -328,7 +326,9 @@
   const amountOf = (fd) => Math.round(Fmt.num(fd.get("amount")));
   const accountOf = (fd) => {
     const id = text(fd, "accountId");
-    return id && id !== "_new" ? id : id === "_new" || !data.accounts.length ? ensureAccount(text(fd, "newAccount")) : "";
+    if (id === "_new") return ensureAccount(text(fd, "newAccount"));
+    if (id.startsWith("name:")) return ensureAccount(id.slice(5)); // 一覧の銀行を選んだら登録する
+    return id;
   };
   // 名前だけを編集する一覧(口座・カテゴリ)
   function saveNamed(list, fd) {
