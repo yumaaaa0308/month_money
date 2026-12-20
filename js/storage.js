@@ -17,7 +17,7 @@ const Storage = (() => {
       fixedItems: [],
       // 給料日サイクルごとの値。キーは給料日の属する月 "YYYY-MM"
       //   { income, fixedAmounts: { 固定費id: 円 } ← ないものは前のサイクルから引き継ぐ,
-      //     oneOff: [{ id, name, amount, date(""は未定), accountId }] }
+      //     oneOff: [{ id, name, amount, date(""は未定), accountId, actual(実際の金額。ないものは未入力) }] }
       //   (以前の版の budgets / actuals が残っていることがあるが、今は使わない)
       cycles: {},
       // 以前の版で付けた支出の記録: { id, date, catId, amount, memo, planned }。今は使わない

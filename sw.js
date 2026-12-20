@@ -1,4 +1,4 @@
-const CACHE_NAME = "budget-app-cache-v10";
+const CACHE_NAME = "budget-app-cache-v11";
 const ASSETS = [
   "./",
   "./index.html",

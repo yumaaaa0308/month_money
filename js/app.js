@@ -108,7 +108,13 @@
   const LIVE = {
     income: (id, amount) => { storedCycle().income = amount; },
     fixed: setFixedAmount,
-    plan: (id, amount) => { findPlan(id).plan.amount = amount; }
+    plan: (id, amount) => { findPlan(id).plan.amount = amount; },
+    // 予定の実際の金額。空欄は未入力
+    spent: (id, amount, blank) => {
+      const { plan } = findPlan(id);
+      if (blank) delete plan.actual;
+      else plan.actual = amount;
+    }
   };
 
   // ---- 日付ごとの予定のシート ----
@@ -147,7 +153,10 @@
       case "goto": goto(el.dataset.view); break;
       case "close-modal":
         closeModal();
-        if (!document.querySelector(".modal-backdrop")) dayOpen = null;
+        if (!document.querySelector(".modal-backdrop") && dayOpen !== null) {
+          dayOpen = null;
+          render(); // シートで入れた実際の金額をカレンダーに出す
+        }
         break;
       case "open-day": openDay(el.dataset.date); break;
       case "cycle-prev": cycleKey = Cycle.shift(cycleKey, -1); render(); break;
@@ -229,7 +238,11 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return; // 日本語の変換の確定は除く
-    if (e.target.dataset && e.target.dataset.live) e.target.blur();
+    if (e.target.dataset && e.target.dataset.live) {
+      e.preventDefault(); // 日付のシートの中ではフォームを送信しない
+      e.target.blur();
+      return;
+    }
     // 予定の名前を入れたら、Enterで金額の欄へ
     if (e.target.name === "name" && e.target.form && e.target.form.id === "day-form") {
       e.preventDefault();

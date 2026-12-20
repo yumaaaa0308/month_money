@@ -8,9 +8,9 @@ const Views = (() => {
   const out = (s, key) => `<b data-out="${key}" class="${s[key] < 0 ? "neg" : ""}">${Fmt.yen(s[key])}</b>`;
 
   // その場で保存される金額の入力欄(保存先は app.js の LIVE)
-  const amountInput = (type, id, value, label) => `
+  const amountInput = (type, id, value, label, placeholder = "0") => `
     <input type="text" inputmode="numeric" class="comma-input-yen amount" data-live="${type}" data-id="${id}"
-      value="${value == null ? "" : Fmt.inputYen(value)}" placeholder="0" aria-label="${esc(label)}">`;
+      value="${value == null ? "" : Fmt.inputYen(value)}" placeholder="${placeholder}" aria-label="${esc(label)}">`;
 
   const line = (name, amount, cls = "") => `<div class="line ${cls}"><span>${name}</span><b>${Fmt.yen(amount)}</b></div>`;
 
@@ -41,7 +41,7 @@ const Views = (() => {
       </button>
       ${amountInput(type, o.id, o.amount, o.name + "の金額")}
     </div>`;
-  const planSub = (data, o) => `${o.date ? Fmt.md(o.date) + "・" : ""}${accountLabel(data, o)}`;
+  const planSub = (data, o) => `${o.date ? Fmt.md(o.date) + "・" : ""}${accountLabel(data, o)}${o.actual != null ? "・実際 " + Fmt.yen(o.actual) : ""}`;
 
   // ---------- 振り分け ----------
   function accounts(data, s) {
@@ -89,13 +89,16 @@ const Views = (() => {
     for (let day = 1; day <= days; day++) {
       const iso = `${month}-${String(day).padStart(2, "0")}`;
       const list = byDate[iso];
-      const total = list ? list.reduce((t, o) => t + o.amount, 0) : null;
+      const total = list ? list.reduce((t, o) => t + (o.actual ?? o.amount), 0) : null;
+      const planned = list ? list.reduce((t, o) => t + o.amount, 0) : null;
+      const done = list && list.every((o) => o.actual != null);
+      const mark = total > planned ? "neg" : done ? "done" : "";
       const isPayday = iso === paydayIso;
       cells.push(`
         <button type="button" class="day dow${(lead + day - 1) % 7}${iso === today ? " today" : ""}${list ? " has" : ""}"
           data-action="open-day" data-date="${iso}"
-          aria-label="${Fmt.mdw(iso)}${isPayday ? " 給料日" : ""}${list ? " " + Fmt.yen(total) : ""}">
-          <span>${day}</span>${isPayday ? "<i>給料日</i>" : ""}${list ? `<b>${Fmt.inputYen(total)}</b>` : ""}
+          aria-label="${Fmt.mdw(iso)}${isPayday ? " 給料日" : ""}${list ? (done ? " 実際 " : " ") + Fmt.yen(total) : ""}">
+          <span>${day}</span>${isPayday ? "<i>給料日</i>" : ""}${list ? `<b class="${mark}">${Fmt.inputYen(total)}</b>` : ""}
         </button>`);
     }
 
@@ -106,6 +109,7 @@ const Views = (() => {
         <button type="button" class="period" data-action="open-alloc" data-key="${k}">
           <small>${Fmt.md(s.start)}〜${Fmt.md(s.end)} ›</small>
           <b class="${s.available < 0 ? "neg" : ""}">${Fmt.yen(s.available)}</b>
+          ${s.actualDiff == null ? "" : `<small class="diff${s.actualDiff > 0 ? " neg" : ""}">${s.actualDiff === 0 ? "予定どおり" : `予定より ${s.actualDiff > 0 ? "+" : "−"}${Fmt.yen(Math.abs(s.actualDiff))}`}</small>`}
         </button>`;
     }).join("");
 
@@ -208,12 +212,16 @@ const Views = (() => {
     const { payday } = data.settings;
     const list = Calc.plansByDate(data)[date] || [];
     const k = Cycle.keyForDate(date, payday);
+    const past = date <= Fmt.todayIso(); // 先の日には実際の欄を出さない
     return modal(`${Fmt.mdw(date)}の予定`, "day-form", `
       <p class="note sheet-note">${Fmt.md(Cycle.startIso(k, payday))}〜${Fmt.md(Cycle.endIso(k, payday))} の期間で計算します</p>
+      ${list.length && past ? `<div class="day-item day-head"><span></span><span>予定</span><span>実際</span></div>` : ""}
       ${list.map((o) => `
-      <button type="button" class="day-item" data-action="edit-plan" data-id="${o.id}">
-        <span>${esc(o.name)}<small>${accountLabel(data, o)} ›</small></span><b>${Fmt.yen(o.amount)}</b>
-      </button>`).join("")}
+      <div class="day-item${past ? " with-actual" : ""}">
+        <button type="button" class="day-name" data-action="edit-plan" data-id="${o.id}">${esc(o.name)}<small>${accountLabel(data, o)} ›</small></button>
+        <b>${Fmt.yen(o.amount)}</b>
+        ${past ? amountInput("spent", o.id, o.actual, o.name + "の実際の金額", "未入力") : ""}
+      </div>`).join("")}
       <div class="day-add">
         <input type="text" name="name" placeholder="例: 忘年会" maxlength="30" aria-label="予定の名前" enterkeyhint="next" autocomplete="off" required>
         <input type="text" name="amount" inputmode="numeric" class="comma-input-yen" placeholder="金額" aria-label="金額" enterkeyhint="done" required>

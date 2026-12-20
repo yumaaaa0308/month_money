@@ -155,11 +155,17 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: tran
 .day.today { border-color: var(--accent); }
 .day i { font-style: normal; font-size: 10px; font-weight: 700; line-height: 1; color: var(--warn); }
 .day b { font-size: 10.5px; font-weight: 700; color: var(--accent); letter-spacing: -0.03em; }
+.day b.done { color: var(--text); }
 .dow0, .day.dow0 span { color: #fca5a5; }
 .dow6, .day.dow6 span { color: #93c5fd; }
-.day-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 10px 0; background: none; border: none; border-bottom: 1px solid var(--border); text-align: left; font-size: 15px; font-weight: 600; cursor: pointer; }
-.day-item small { display: block; margin-top: 1px; }
-.day-item b { white-space: nowrap; }
+.day-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 15px; font-weight: 600; }
+.day-item.with-actual { grid-template-columns: minmax(0, 1fr) auto 96px; }
+.day-name { min-height: 44px; padding: 0; background: none; border: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.day-name small { display: block; margin-top: 1px; }
+.day-item b { white-space: nowrap; text-align: right; }
+.day-item .amount { width: 100%; }
+.day-head { grid-template-columns: minmax(0, 1fr) auto 96px; padding: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--text-dim); text-align: right; }
+.period .diff { margin-top: 2px; }
 
 /* 設定 */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

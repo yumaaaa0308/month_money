@@ -68,16 +68,19 @@ const Calc = (() => {
     }));
     // 予定は引き継がない。日付順で、日付のないものは最後
     const oneOff = ((data.cycles[k] || {}).oneOff || [])
-      .map((o) => ({ id: o.id, name: o.name, amount: o.amount, date: o.date || "", accountId: o.accountId || "", sub: "" }))
+      .map((o) => ({ id: o.id, name: o.name, amount: o.amount, date: o.date || "", accountId: o.accountId || "", sub: "", actual: o.actual ?? null }))
       .sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
     const fixedTotal = sum(fixed, (x) => x.amount);
     const oneOffTotal = sum(oneOff, (x) => x.amount);
     // 給料がまだ入っていない月は計算できないので null(画面では「—」)
     const available = income ? income - fixedTotal - oneOffTotal : null;
+    // 実際の金額を入れた予定の、予定との差(多く使ったら +)。1つも入れていなければ null
+    const spent = oneOff.filter((o) => o.actual != null);
+    const actualDiff = spent.length ? sum(spent, (o) => o.actual - o.amount) : null;
 
     return {
       key: k, start: Cycle.startIso(k, payday), end: Cycle.endIso(k, payday),
-      income, fixed, oneOff, fixedTotal, oneOffTotal, available
+      income, fixed, oneOff, fixedTotal, oneOffTotal, available, actualDiff
     };
   }
 
