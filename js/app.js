@@ -262,6 +262,13 @@
     LIVE[live](id, Math.round(Fmt.num(e.target.value)), e.target.value.trim() === "");
     save();
     refreshOutputs();
+    // 日付のシートの「浮いた / 多くかかった」を書き換える
+    const line = live === "spent" && document.querySelector(`[data-diff="${id}"]`);
+    if (line) {
+      const { text, cls } = Views.planDiff(findPlan(id).plan);
+      line.textContent = text;
+      line.className = `diff-line ${cls}`;
+    }
   });
 
   document.addEventListener("change", (e) => {

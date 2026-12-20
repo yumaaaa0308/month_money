@@ -41,7 +41,12 @@ const Views = (() => {
       </button>
       ${amountInput(type, o.id, o.amount, o.name + "の金額")}
     </div>`;
-  const planSub = (data, o) => `${o.date ? Fmt.md(o.date) + "・" : ""}${accountLabel(data, o)}${o.actual != null ? "・実際 " + Fmt.yen(o.actual) : ""}`;
+  const diffInfo = (d) => d == null ? { text: "", cls: "" }
+    : d === 0 ? { text: "予定どおり", cls: "" }
+    : d > 0 ? { text: `${Fmt.yen(d)} 多くかかった`, cls: "over" }
+    : { text: `${Fmt.yen(-d)} 浮いた`, cls: "under" };
+  const planDiff = (o) => diffInfo(o.actual == null ? null : o.actual - o.amount);
+  const planSub = (data, o) => `${o.date ? Fmt.md(o.date) + "・" : ""}${accountLabel(data, o)}${o.actual != null ? `・<span class="${planDiff(o).cls}">実際 ${Fmt.yen(o.actual)}(${planDiff(o).text})</span>` : ""}`;
 
   // ---------- 振り分け ----------
   function accounts(data, s) {
@@ -90,15 +95,17 @@ const Views = (() => {
       const iso = `${month}-${String(day).padStart(2, "0")}`;
       const list = byDate[iso];
       const total = list ? list.reduce((t, o) => t + (o.actual ?? o.amount), 0) : null;
-      const planned = list ? list.reduce((t, o) => t + o.amount, 0) : null;
       const done = list && list.every((o) => o.actual != null);
-      const mark = total > planned ? "neg" : done ? "done" : "";
+      const spent = list ? list.filter((o) => o.actual != null) : [];
+      const d = spent.length ? spent.reduce((t, o) => t + o.actual - o.amount, 0) : null;
+      const info = diffInfo(d);
+      const sign = d ? `<em class="${info.cls}">${d > 0 ? "+" : "−"}${Fmt.inputYen(Math.abs(d))}</em>` : "";
       const isPayday = iso === paydayIso;
       cells.push(`
         <button type="button" class="day dow${(lead + day - 1) % 7}${iso === today ? " today" : ""}${list ? " has" : ""}"
           data-action="open-day" data-date="${iso}"
-          aria-label="${Fmt.mdw(iso)}${isPayday ? " 給料日" : ""}${list ? (done ? " 実際 " : " ") + Fmt.yen(total) : ""}">
-          <span>${day}</span>${isPayday ? "<i>給料日</i>" : ""}${list ? `<b class="${mark}">${Fmt.inputYen(total)}</b>` : ""}
+          aria-label="${Fmt.mdw(iso)}${isPayday ? " 給料日" : ""}${list ? (done ? " 実際 " : " ") + Fmt.yen(total) : ""}${info.text ? " " + info.text : ""}">
+          <span>${day}</span>${isPayday ? "<i>給料日</i>" : ""}${list ? `<b class="${done ? "done" : ""}">${Fmt.inputYen(total)}</b>${sign}` : ""}
         </button>`);
     }
 
@@ -109,7 +116,7 @@ const Views = (() => {
         <button type="button" class="period" data-action="open-alloc" data-key="${k}">
           <small>${Fmt.md(s.start)}〜${Fmt.md(s.end)} ›</small>
           <b class="${s.available < 0 ? "neg" : ""}">${Fmt.yen(s.available)}</b>
-          ${s.actualDiff == null ? "" : `<small class="diff${s.actualDiff > 0 ? " neg" : ""}">${s.actualDiff === 0 ? "予定どおり" : `予定より ${s.actualDiff > 0 ? "+" : "−"}${Fmt.yen(Math.abs(s.actualDiff))}`}</small>`}
+          ${s.actualDiff == null ? "" : `<small class="diff ${diffInfo(s.actualDiff).cls}">${diffInfo(s.actualDiff).text}</small>`}
         </button>`;
     }).join("");
 
@@ -221,6 +228,7 @@ const Views = (() => {
         <button type="button" class="day-name" data-action="edit-plan" data-id="${o.id}">${esc(o.name)}<small>${accountLabel(data, o)} ›</small></button>
         <b>${Fmt.yen(o.amount)}</b>
         ${amountInput("spent", o.id, o.actual, o.name + "の実際の金額", "未入力")}
+        <small class="diff-line ${planDiff(o).cls}" data-diff="${o.id}">${planDiff(o).text}</small>
       </div>`).join("")}
       <div class="day-add">
         <input type="text" name="name" placeholder="例: 忘年会" maxlength="30" aria-label="予定の名前" enterkeyhint="next" autocomplete="off" required>
@@ -231,6 +239,6 @@ const Views = (() => {
 
   return {
     accounts, renderAlloc, renderCalendar, renderSettings,
-    fixedModal, planModal, dayModal, accountModal
+    fixedModal, planModal, dayModal, accountModal, planDiff
   };
 })();
