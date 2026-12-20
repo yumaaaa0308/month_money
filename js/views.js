@@ -201,7 +201,8 @@ const Views = (() => {
   const planModal = (data, o) => modal(o ? "予定" : "予定を追加", "plan-form",
     nameField(o, "例: 忘年会", 30) + amountField(o) +
     field("日付(任意)", `<input type="date" name="date" value="${o ? o.date : ""}">`) +
-    accountField(data, o ? o.accountId : data.settings.plannedAccountId || data.settings.freeAccountId),
+    accountField(data, o ? o.accountId : data.settings.plannedAccountId || data.settings.freeAccountId) +
+    (o ? field("実際の金額(任意)", `<input type="text" inputmode="numeric" class="comma-input-yen" name="actual" value="${o.actual == null ? "" : Fmt.inputYen(o.actual)}" placeholder="未入力">`) : ""),
     "保存", o && { action: "delete-plan", id: o.id });
 
   const accountModal = (a) => modal(a ? "口座" : "口座を追加", "account-form",
@@ -212,15 +213,14 @@ const Views = (() => {
     const { payday } = data.settings;
     const list = Calc.plansByDate(data)[date] || [];
     const k = Cycle.keyForDate(date, payday);
-    const past = date <= Fmt.todayIso(); // 先の日には実際の欄を出さない
     return modal(`${Fmt.mdw(date)}の予定`, "day-form", `
       <p class="note sheet-note">${Fmt.md(Cycle.startIso(k, payday))}〜${Fmt.md(Cycle.endIso(k, payday))} の期間で計算します</p>
-      ${list.length && past ? `<div class="day-item day-head"><span></span><span>予定</span><span>実際</span></div>` : ""}
+      ${list.length ? `<div class="day-item day-head"><span></span><span>予定</span><span>実際</span></div>` : ""}
       ${list.map((o) => `
-      <div class="day-item${past ? " with-actual" : ""}">
+      <div class="day-item with-actual">
         <button type="button" class="day-name" data-action="edit-plan" data-id="${o.id}">${esc(o.name)}<small>${accountLabel(data, o)} ›</small></button>
         <b>${Fmt.yen(o.amount)}</b>
-        ${past ? amountInput("spent", o.id, o.actual, o.name + "の実際の金額", "未入力") : ""}
+        ${amountInput("spent", o.id, o.actual, o.name + "の実際の金額", "未入力")}
       </div>`).join("")}
       <div class="day-add">
         <input type="text" name="name" placeholder="例: 忘年会" maxlength="30" aria-label="予定の名前" enterkeyhint="next" autocomplete="off" required>

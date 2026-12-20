@@ -346,6 +346,8 @@
         addPlans([values]);
       } else {
         Object.assign(found.plan, values);
+        if (text(fd, "actual")) found.plan.actual = Math.round(Fmt.num(fd.get("actual")));
+        else delete found.plan.actual; // 空欄は未入力
         // 日付を変えて別の期間に入ったら、そちらに移す
         if (values.date && cycleOfDate(values.date) !== found.key) {
           removePlan(found.plan.id);
