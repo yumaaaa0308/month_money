@@ -5,8 +5,6 @@
   let cycleKey = planCycleKey();
   const root = document.getElementById("view-root");
   const tabBar = document.getElementById("tab-bar");
-  let manualStart = false; // はじめの画面で「メモを使わずに入力する」を選んだ
-  let pendingImport = null; // 確認中のメモの取り込み
   let dayOpen = null; // 開いている日付のシートの日付。閉じているときは null
   const thisMonth = () => Fmt.todayIso().slice(0, 7);
   let calMonth = thisMonth(); // カレンダーで表示中の月 "YYYY-MM"(1日〜末日)
@@ -53,7 +51,7 @@
       btn.classList.toggle("active", btn.dataset.view === currentView);
     });
     switch (currentView) {
-      case "alloc": root.innerHTML = Views.renderAlloc(data, summary(), manualStart); break;
+      case "alloc": root.innerHTML = Views.renderAlloc(data, summary()); break;
       case "calendar": root.innerHTML = Views.renderCalendar(data, calMonth); break;
       case "plan": root.innerHTML = Views.renderPlan(data, summary()); break;
       case "settings": root.innerHTML = Views.renderSettings(data); break;
@@ -88,7 +86,9 @@
   }
 
   // ---- データの変更 ----
-  const accountByName = (name) => data.accounts.find((a) => Memo.sameName(a.name, name));
+  // 全角・半角や大文字・小文字の違いは同じ名前とみなす
+  const norm = (s) => String(s).normalize("NFKC").trim().toLowerCase();
+  const accountByName = (name) => data.accounts.find((a) => norm(a.name) === norm(name));
   // 名前から口座のidを返す。なければ口座を作る
   function ensureAccount(name) {
     if (!name) return "";
@@ -99,14 +99,13 @@
     const c = storedCycle();
     c.fixedAmounts = { ...c.fixedAmounts, [id]: amount };
   }
-  // x: { name, amount, date, accountId } か、口座を名前で持つ { ..., account }
+  // x: { name, amount, date, accountId(省略すると前回使った口座) }
   function addPlans(items) {
     items.forEach((x) => {
       const c = storedCycle(cycleOfDate(x.date));
       c.oneOff = (c.oneOff || []).concat({
         id: Storage.uid(), name: x.name, amount: x.amount, date: x.date,
-        accountId: x.accountId !== undefined ? x.accountId
-          : x.account ? ensureAccount(x.account) : data.settings.plannedAccountId || data.settings.freeAccountId
+        accountId: x.accountId !== undefined ? x.accountId : data.settings.plannedAccountId || data.settings.freeAccountId
       });
     });
   }
@@ -141,69 +140,6 @@
     if (dayOpen !== null) openDay(dayOpen);
   }
 
-  // ---- メモの取り込み ----
-  // メモを読み取り、登録済みのデータと照らし合わせる(この時点では何も変更しない)
-  function planImport(text) {
-    const s = summary();
-    const memo = Memo.parse(text, s.start, s.end, data.accounts);
-    const fixed = memo.items.filter((x) => x.kind === "fixed");
-    const planned = memo.items.filter((x) => x.kind === "planned");
-    // 口座が書かれていない行には、実際に入る口座を補って確認画面に出す
-    const nameOf = (id) => (data.accounts.find((a) => a.id === id) || { name: "" }).name;
-
-    // 登録済みの固定費との対応づけ。名前・口座・内訳が同じものを優先し、なければ名前だけで(1対1のときのみ)
-    const matchOf = (x) => {
-      const same = data.fixedItems.filter((it) => Memo.sameName(it.name, x.name));
-      const acc = accountByName(x.account);
-      const exact = same.find((it) => acc && it.accountId === acc.id && (it.sub || "") === x.sub);
-      const alone = same.length === 1 && fixed.filter((y) => Memo.sameName(y.name, x.name)).length === 1;
-      return exact || (alone ? same[0] : null);
-    };
-    const pairs = fixed.map((x) => {
-      const it = matchOf(x);
-      return { it, x: it && !x.account ? { ...x, account: nameOf(it.accountId), sub: it.sub || "" } : x };
-    });
-    // 同じ予定が、入る先の期間にすでにあれば追加しない
-    const isDup = (x) => ((data.cycles[cycleOfDate(x.date)] || {}).oneOff || [])
-      .some((o) => Memo.sameName(o.name, x.name) && o.amount === x.amount && (o.date || "") === x.date);
-    const addPlanned = planned.filter((x) => !isDup(x)).map((x) => ({
-      ...x,
-      account: x.account || memo.plannedAccount || nameOf(data.settings.plannedAccountId || data.settings.freeAccountId),
-      // この期間の外の日付は、その日が入る期間で計算する
-      period: x.date && cycleOfDate(x.date) !== cycleKey ? periodText(cycleOfDate(x.date)) : ""
-    }));
-
-    const matched = new Set(pairs.filter((p) => p.it).map((p) => p.it.id));
-    return {
-      start: s.start, end: s.end, income: memo.income, errors: memo.errors,
-      pairs, addPlanned, dupCount: planned.length - addPlanned.length,
-      plannedAccount: memo.plannedAccount,
-      untouched: fixed.length ? s.fixed.filter((it) => !matched.has(it.id)) : []
-    };
-  }
-
-  function applyImport(plan, removeIds) {
-    if (plan.income != null) storedCycle().income = plan.income;
-    data.fixedItems = data.fixedItems.filter((it) => !removeIds.includes(it.id));
-    plan.pairs.forEach(({ x, it }) => {
-      const accountId = ensureAccount(x.account);
-      if (it) {
-        Object.assign(it, { accountId, sub: x.sub });
-        setFixedAmount(it.id, x.amount);
-      } else {
-        data.fixedItems.push({ id: Storage.uid(), name: x.name, amount: x.amount, accountId, sub: x.sub });
-      }
-    });
-    if (plan.plannedAccount) {
-      data.settings.plannedAccountId = ensureAccount(plan.plannedAccount);
-      if (!data.settings.freeAccountId) data.settings.freeAccountId = data.settings.plannedAccountId;
-    }
-    addPlans(plan.addPlanned);
-    save();
-    goto("alloc");
-    showToast("取り込みました");
-  }
-
   // ---- タブ ----
   tabBar.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
@@ -236,8 +172,6 @@
       case "open-alloc": cycleKey = el.dataset.key; goto("alloc"); break;
       case "month-prev": calMonth = Cycle.shift(calMonth, -1); render(); break;
       case "month-next": calMonth = Cycle.shift(calMonth, 1); render(); break;
-      case "start-manual": manualStart = true; render(); break;
-      case "open-memo": openModal(Views.memoModal()); break;
 
       case "add-fixed": openModal(Views.fixedModal(data, null)); break;
       case "edit-fixed": openModal(Views.fixedModal(data, byId(summary().fixed))); break;
@@ -301,7 +235,6 @@
       case "reset-data":
         if (confirm("すべてのデータを削除します。よろしいですか？この操作は取り消せません。")) {
           data = Storage.defaultData();
-          manualStart = false;
           cycleKey = planCycleKey();
           commit("データを削除しました");
         }
@@ -410,21 +343,6 @@
       addPlans([{ name: text(fd, "name"), amount: amountOf(fd), date: text(fd, "date") }]);
       commit(`${text(fd, "name")} を追加しました`);
       openDay(text(fd, "date"), true); // 続けて入力できるように
-    },
-
-    "memo-form": (fd) => {
-      const plan = planImport(text(fd, "memo"));
-      if (plan.income == null && !plan.pairs.length && !plan.addPlanned.length) {
-        showToast(plan.dupCount ? "すべて登録済みの予定です" : "読み取れる行がありませんでした");
-        return;
-      }
-      pendingImport = plan;
-      openModal(Views.importModal(plan));
-    },
-    "import-form": (fd) => {
-      closeModal(true);
-      applyImport(pendingImport, fd.getAll("remove"));
-      pendingImport = null;
     },
 
     "fixed-form": (fd) => {

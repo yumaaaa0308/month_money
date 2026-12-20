@@ -53,22 +53,7 @@ const Views = (() => {
     return lines.length ? `<div class="card result"><h2>口座に入れる金額</h2>${lines.join("")}</div>` : "";
   }
 
-  const MEMO_EXAMPLE = ["給料 25万", "固定費", " 積立：3万 (A銀行 定期)", " カード：5万 (B銀行)", "交際費(予定) B銀行", " 12/30 忘年会：5000円", " 映画：2000円"].join("&#10;");
-  const memoInput = `<textarea name="memo" rows="9" aria-label="取り込むメモ" placeholder="${MEMO_EXAMPLE}" required></textarea>`;
-
-  // まだ何も入っていないときの画面
-  const welcome = () => `
-    <h1 class="title">いつものメモを貼り付けてください</h1>
-    <form id="memo-form">
-      ${memoInput}
-      <button type="submit" class="btn btn-primary btn-block">計算する</button>
-      <button type="button" class="link-btn link-center" data-action="start-manual">メモを使わずに入力する</button>
-    </form>`;
-
-  function renderAlloc(data, s, manual) {
-    const blank = !s.income && !data.fixedItems.length && !data.accounts.length && !s.oneOff.length;
-    if (blank && !manual) return welcome();
-
+  function renderAlloc(data, s) {
     return `
       ${top(s)}
       <div class="alloc-grid">
@@ -196,7 +181,6 @@ const Views = (() => {
       <div class="card"><h2>予測のカテゴリ</h2>${chips(data.categories, "cat")}</div>
       <div class="card">
         <h2>データ(この端末の中だけに保存)</h2>
-        <button type="button" class="menu" data-action="open-memo">メモから取り込む</button>
         <button type="button" class="menu" data-action="export-data">バックアップを書き出す</button>
         <button type="button" class="menu" data-action="import-data">バックアップを読み込む</button>
         <button type="button" class="menu neg" data-action="reset-data">すべて削除</button>
@@ -273,28 +257,8 @@ const Views = (() => {
       <input type="hidden" name="date" value="${date}">`, "追加");
   }
 
-  const memoModal = () => modal("メモから取り込む", "memo-form", memoInput, "次へ");
-
-  // メモの取り込み内容の確認。plan は app.js の planImport() の結果
-  function importModal(plan) {
-    const item = (x, name) => line(`${name} <small>${esc([x.account, x.sub].filter(Boolean).join(" ")) || "口座未設定"}</small>`, x.amount);
-    const section = (title, body) => (body ? `<div class="group"><h2>${title}</h2></div>${body}` : "");
-    return modal(`${Fmt.md(plan.start)} 〜 ${Fmt.md(plan.end)} に取り込みます`, "import-form", `
-      ${plan.errors.length ? `<div class="notice">読み取れない行は取り込みません<br>${plan.errors.map(esc).join("<br>")}</div>` : ""}
-      ${plan.income != null ? line("給料", plan.income) : ""}
-      ${section("固定費", plan.pairs.map(({ x }) => item(x, esc(x.name))).join(""))}
-      ${section("予定", plan.addPlanned.map((x) =>
-        item(x, `${x.date ? Fmt.md(x.date) + " " : ""}${esc(x.name)}${x.period ? ` <small class="warn-text">${x.period} の期間</small>` : ""}`)).join(""))}
-      ${plan.dupCount ? `<p class="note">登録済みの予定 ${plan.dupCount}件は追加しません</p>` : ""}
-      ${plan.untouched.length ? `
-      <div class="notice">メモにない固定費があります。チェックすると削除します
-        ${plan.untouched.map((it) => `
-        <label class="toggle-row"><input type="checkbox" name="remove" value="${it.id}"><span>${esc(it.name)} ${Fmt.yen(it.amount)}</span></label>`).join("")}
-      </div>` : ""}`, "取り込む");
-  }
-
   return {
     accounts, renderAlloc, renderCalendar, renderPlan, renderSettings,
-    fixedModal, planModal, dayModal, accountModal, catModal, memoModal, importModal
+    fixedModal, planModal, dayModal, accountModal, catModal
   };
 })();
