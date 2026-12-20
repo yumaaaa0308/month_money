@@ -86,13 +86,6 @@
   }
 
   // ---- データの変更 ----
-  const accountByName = (name) => data.accounts.find((a) => Fmt.sameName(a.name, name));
-  // 名前から口座のidを返す。なければ口座を作る
-  function ensureAccount(name) {
-    if (!name) return "";
-    if (!accountByName(name)) data.accounts.push({ id: Storage.uid(), name });
-    return accountByName(name).id;
-  }
   function setFixedAmount(id, amount) {
     const c = storedCycle();
     c.fixedAmounts = { ...c.fixedAmounts, [id]: amount };
@@ -196,8 +189,8 @@
         }
         break;
 
-      case "add-account": openModal(Views.accountModal(data, null)); break;
-      case "edit-account": openModal(Views.accountModal(data, byId(data.accounts))); break;
+      case "add-account": openModal(Views.accountModal(null)); break;
+      case "edit-account": openModal(Views.accountModal(byId(data.accounts))); break;
       case "delete-account":
         if (confirm("この口座を削除しますか？\n(この口座の固定費・予定は「口座未設定」になります)")) {
           data.accounts = data.accounts.filter((x) => x.id !== id);
@@ -285,10 +278,6 @@
       data.settings.payday = Math.min(31, Math.max(1, parseInt(el.value, 10) || 25));
       cycleKey = planCycleKey();
       commit("保存しました");
-    } else if (el.name === "accountId") {
-      const input = el.form.elements.newAccount;
-      input.hidden = el.value !== "_new";
-      if (!input.hidden) input.focus();
     } else if (el.id === "import-file-input") {
       const file = el.files && el.files[0];
       el.value = "";
@@ -324,12 +313,7 @@
   // ---- フォーム送信 ----
   const text = (fd, name) => String(fd.get(name) || "").trim();
   const amountOf = (fd) => Math.round(Fmt.num(fd.get("amount")));
-  const accountOf = (fd) => {
-    const id = text(fd, "accountId");
-    if (id === "_new") return ensureAccount(text(fd, "newAccount"));
-    if (id.startsWith("name:")) return ensureAccount(id.slice(5)); // 一覧の銀行を選んだら登録する
-    return id;
-  };
+  const accountOf = (fd) => text(fd, "accountId");
   // 名前だけを編集する一覧(口座・カテゴリ)
   function saveNamed(list, fd) {
     const found = list.find((x) => x.id === fd.get("recordId"));

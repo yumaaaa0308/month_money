@@ -118,13 +118,8 @@ const Fmt = (() => {
     const d = parseIso(isoStr);
     return `${md(isoStr)}(${DOW[d.getDay()]})`;
   }
-  // 全角・半角や大文字・小文字、前後の空白の違いは同じ名前とみなす
-  function sameName(a, b) {
-    const norm = (s) => String(s).normalize("NFKC").trim().toLowerCase();
-    return norm(a) === norm(b);
-  }
   function todayIso() {
     return iso(new Date());
   }
-  return { yen, inputYen, num, iso, parseIso, md, mdw, todayIso, DOW, sameName };
+  return { yen, inputYen, num, iso, parseIso, md, mdw, todayIso, DOW };
 })();
