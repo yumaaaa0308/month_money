@@ -87,6 +87,7 @@ const Storage = (() => {
 
 const Fmt = (() => {
   const pad = (n) => String(n).padStart(2, "0");
+  const DOW = ["日", "月", "火", "水", "木", "金", "土"];
 
   function yen(n) {
     if (n == null) return "—";
@@ -113,8 +114,12 @@ const Fmt = (() => {
     const d = parseIso(isoStr);
     return `${d.getMonth() + 1}/${d.getDate()}`;
   }
+  function mdw(isoStr) {
+    const d = parseIso(isoStr);
+    return `${md(isoStr)}(${DOW[d.getDay()]})`;
+  }
   function todayIso() {
     return iso(new Date());
   }
-  return { yen, inputYen, num, iso, parseIso, md, todayIso };
+  return { yen, inputYen, num, iso, parseIso, md, mdw, todayIso, DOW };
 })();

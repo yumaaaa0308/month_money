@@ -33,6 +33,16 @@ const Views = (() => {
     .map((a) => `<option value="${a.id}" ${a.id === selectedId ? "selected" : ""}>${esc(a.name)}</option>`)
     .join("");
 
+  // 名前(押すと編集) + その場で保存される金額の1行
+  const row = (type, o, sub) => `
+    <div class="row">
+      <button type="button" class="row-name" data-action="edit-${type}" data-id="${o.id}">
+        ${esc(o.name)}<small>${sub} ›</small>
+      </button>
+      ${amountInput(type, o.id, o.amount, o.name + "の金額")}
+    </div>`;
+  const planSub = (data, o) => `${o.date ? Fmt.md(o.date) + "・" : ""}${accountLabel(data, o)}`;
+
   // ---------- 振り分け ----------
   function accounts(data, s) {
     const al = Calc.allocation(data, s);
@@ -59,14 +69,6 @@ const Views = (() => {
     const blank = !s.income && !data.fixedItems.length && !data.accounts.length && !s.oneOff.length;
     if (blank && !manual) return welcome();
 
-    const row = (type, o, sub) => `
-      <div class="row">
-        <button type="button" class="row-name" data-action="edit-${type}" data-id="${o.id}">
-          ${esc(o.name)}<small>${sub} ›</small>
-        </button>
-        ${amountInput(type, o.id, o.amount, o.name + "の金額")}
-      </div>`;
-
     return `
       ${top(s)}
       <div class="alloc-grid">
@@ -80,12 +82,47 @@ const Views = (() => {
           ${s.fixed.map((o) => row("fixed", o, accountLabel(data, o))).join("")}
           <button type="button" class="link-btn" data-action="add-fixed">＋ 固定費を追加</button>
           <div class="group"><h2>予定</h2>${out(s, "oneOffTotal")}</div>
-          ${s.oneOff.map((o) => row("plan", o, `${o.date ? Fmt.md(o.date) + "・" : ""}${accountLabel(data, o)}`)).join("")}
-          <form id="quick-form" class="quick-add">
-            <input type="text" name="quick" autocomplete="off" enterkeyhint="done" aria-label="予定を1行で追加" placeholder="12/30 忘年会 5000">
-            <button type="submit" class="btn btn-secondary">追加</button>
-          </form>
+          ${s.oneOff.map((o) => row("plan", o, planSub(data, o))).join("")}
+          <button type="button" class="link-btn" data-action="goto" data-view="calendar">＋ カレンダーで予定を追加</button>
         </div>
+      </div>`;
+  }
+
+  // ---------- カレンダー ----------
+  // 給料日から次の給料日の前日までを、日曜始まりの表に並べる。日付を押すとその日の予定(dayModal)
+  function renderCalendar(data, s) {
+    const today = Fmt.todayIso();
+    const inPeriod = (o) => o.date && o.date >= s.start && o.date <= s.end;
+    const totals = {};
+    s.oneOff.filter(inPeriod).forEach((o) => { totals[o.date] = (totals[o.date] || 0) + o.amount; });
+    const loose = s.oneOff.filter((o) => !inPeriod(o)); // 日付なしと、期間の外の日付
+
+    const first = Fmt.parseIso(s.start);
+    const cells = Array.from({ length: first.getDay() }, () => "<span></span>");
+    for (const d = new Date(first); Fmt.iso(d) <= s.end; d.setDate(d.getDate() + 1)) {
+      const iso = Fmt.iso(d);
+      const total = totals[iso];
+      cells.push(`
+        <button type="button" class="day dow${d.getDay()}${iso === today ? " today" : ""}${total != null ? " has" : ""}"
+          data-action="open-day" data-date="${iso}" aria-label="${Fmt.mdw(iso)}${total != null ? " " + Fmt.yen(total) : ""}">
+          <span>${iso === s.start || d.getDate() === 1 ? Fmt.md(iso) : d.getDate()}</span>${total != null ? `<b>${Fmt.inputYen(total)}</b>` : ""}
+        </button>`);
+    }
+
+    return `
+      ${top(s)}
+      <div class="card cal">
+        <div class="cal-sum"><h2>予定</h2>${out(s, "oneOffTotal")}</div>
+        ${s.oneOff.length ? "" : `<p class="note cal-note">日付を押すと、その日の予定を入れられます</p>`}
+        <div class="cal-grid">
+          ${Fmt.DOW.map((w, i) => `<span class="dow dow${i}">${w}</span>`).join("")}
+          ${cells.join("")}
+        </div>
+      </div>
+      <div class="card">
+        <h2>日付なし${loose.some((o) => o.date) ? "・期間の外" : ""}</h2>
+        ${loose.map((o) => row("plan", o, planSub(data, o))).join("")}
+        <button type="button" class="link-btn" data-action="open-day" data-date="">＋ 日付なしで追加</button>
       </div>`;
   }
 
@@ -199,6 +236,21 @@ const Views = (() => {
   const catModal = (c) => modal(c ? "カテゴリ" : "カテゴリを追加", "cat-form",
     nameField(c, "例: 交通費", 12), "保存", c && { action: "delete-cat", id: c.id });
 
+  // その日の予定と追加の欄。date が "" なら日付なしの予定
+  function dayModal(data, s, date) {
+    const list = s.oneOff.filter((o) => o.date === date);
+    return modal(date ? `${Fmt.mdw(date)}の予定` : "日付なしの予定", "day-form", `
+      ${list.map((o) => `
+      <button type="button" class="day-item" data-action="edit-plan" data-id="${o.id}">
+        <span>${esc(o.name)}<small>${accountLabel(data, o)} ›</small></span><b>${Fmt.yen(o.amount)}</b>
+      </button>`).join("")}
+      <div class="day-add">
+        <input type="text" name="name" placeholder="例: 忘年会" maxlength="30" aria-label="予定の名前" enterkeyhint="next" autocomplete="off" required>
+        <input type="text" name="amount" inputmode="numeric" class="comma-input-yen" placeholder="金額" aria-label="金額" enterkeyhint="done" required>
+      </div>
+      <input type="hidden" name="date" value="${date}">`, "追加");
+  }
+
   const memoModal = () => modal("メモから取り込む", "memo-form", memoInput, "次へ");
 
   // メモの取り込み内容の確認。plan は app.js の planImport() の結果
@@ -221,7 +273,7 @@ const Views = (() => {
   }
 
   return {
-    accounts, renderAlloc, renderPlan, renderSettings,
-    fixedModal, planModal, accountModal, catModal, memoModal, importModal
+    accounts, renderAlloc, renderCalendar, renderPlan, renderSettings,
+    fixedModal, planModal, dayModal, accountModal, catModal, memoModal, importModal
   };
 })();

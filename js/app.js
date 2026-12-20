@@ -7,6 +7,7 @@
   const tabBar = document.getElementById("tab-bar");
   let manualStart = false; // はじめの画面で「メモを使わずに入力する」を選んだ
   let pendingImport = null; // 確認中のメモの取り込み
+  let dayOpen = null; // 開いている日付のシートの日付("" は日付なし)。閉じているときは null
 
   function save() {
     const ok = Storage.save(data);
@@ -40,6 +41,7 @@
     });
     switch (currentView) {
       case "alloc": root.innerHTML = Views.renderAlloc(data, summary(), manualStart); break;
+      case "calendar": root.innerHTML = Views.renderCalendar(data, summary()); break;
       case "plan": root.innerHTML = Views.renderPlan(data, summary()); break;
       case "settings": root.innerHTML = Views.renderSettings(data); break;
     }
@@ -59,6 +61,7 @@
 
   function goto(view) {
     currentView = view;
+    dayOpen = null;
     render();
     window.scrollTo(0, 0);
   }
@@ -104,18 +107,18 @@
     }
   };
 
-  // ---- 予定を1行で追加 ----
-  function quickAdd(text) {
+  // ---- 日付ごとの予定のシート ----
+  // focus: 名前の欄にすぐ入力できるようにする(予定のない日と、追加した直後)
+  function openDay(date, focus) {
+    dayOpen = date;
+    closeModal(true);
     const s = summary();
-    const x = Memo.parse(text, s.start, s.end, data.accounts).items[0];
-    if (!x) {
-      showToast("「12/30 忘年会 5000」のように、名前と金額を入れてください");
-      return;
-    }
-    addPlans([x]);
-    const outside = x.date && (x.date < s.start || x.date > s.end);
-    commit(outside ? `追加しました(${Fmt.md(x.date)} はこの期間の外です)` : `${x.name} を追加しました`);
-    root.querySelector("#quick-form [name=quick]").focus(); // 続けて入力できるように
+    openModal(Views.dayModal(data, s, date));
+    if (focus || !s.oneOff.some((o) => o.date === date)) document.querySelector("#day-form [name=name]").focus();
+  }
+  // 予定を編集・削除したあと、日付のシートから来ていればそこに戻る
+  function backToDay() {
+    if (dayOpen !== null) openDay(dayOpen);
   }
 
   // ---- メモの取り込み ----
@@ -193,7 +196,11 @@
 
     switch (el.dataset.action) {
       case "goto": goto(el.dataset.view); break;
-      case "close-modal": closeModal(); break;
+      case "close-modal":
+        closeModal();
+        if (!document.querySelector(".modal-backdrop")) dayOpen = null;
+        break;
+      case "open-day": openDay(el.dataset.date); break;
       case "cycle-prev": cycleKey = Cycle.shift(cycleKey, -1); render(); break;
       case "cycle-next": cycleKey = Cycle.shift(cycleKey, 1); render(); break;
       case "open-cycle": cycleKey = el.dataset.key; goto(currentView); break;
@@ -217,6 +224,7 @@
           c.oneOff = c.oneOff.filter((x) => x.id !== id);
           closeModal(true);
           commit("削除しました");
+          backToDay();
         }
         break;
 
@@ -278,7 +286,13 @@
     justFocused = null;
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && e.target.dataset && e.target.dataset.live) e.target.blur();
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return; // 日本語の変換の確定は除く
+    if (e.target.dataset && e.target.dataset.live) e.target.blur();
+    // 予定の名前を入れたら、Enterで金額の欄へ
+    if (e.target.name === "name" && e.target.form && e.target.form.id === "day-form") {
+      e.preventDefault();
+      e.target.form.elements.amount.focus();
+    }
   });
   // フォーカスが外れたら桁区切りを付ける
   document.addEventListener("focusout", (e) => {
@@ -355,7 +369,12 @@
   }
 
   const FORMS = {
-    "quick-form": (fd) => { if (text(fd, "quick")) quickAdd(text(fd, "quick")); },
+    "day-form": (fd) => {
+      if (!text(fd, "name")) return;
+      addPlans([{ name: text(fd, "name"), amount: amountOf(fd), date: text(fd, "date"), account: "" }]);
+      commit(`${text(fd, "name")} を追加しました`);
+      openDay(text(fd, "date"), true); // 続けて入力できるように
+    },
 
     "memo-form": (fd) => {
       const plan = planImport(text(fd, "memo"));
@@ -392,6 +411,7 @@
       if (o.accountId) data.settings.plannedAccountId = o.accountId;
       closeModal(true);
       commit("保存しました");
+      backToDay();
     },
     "account-form": (fd) => {
       if (!text(fd, "name")) return;
